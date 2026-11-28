@@ -92,8 +92,9 @@ final class TimelineFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["talk-filter-deleted"].exists)
 
         app.tabBars.buttons["首页"].tap()
-        app.buttons["更多"].tap()
-        app.buttons["个人中心"].tap()
+        let accountButton = app.buttons["home-account-button"]
+        XCTAssertTrue(accountButton.waitForExistence(timeout: 5))
+        accountButton.tap()
         XCTAssertTrue(app.navigationBars["个人中心"].waitForExistence(timeout: 5))
         app.staticTexts["回收站"].tap()
         XCTAssertTrue(app.navigationBars["回收站"].waitForExistence(timeout: 5))
@@ -128,10 +129,14 @@ final class TimelineFlowTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--tab", "home", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        XCTAssertTrue(app.buttons["collection-photos"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["home-quick-talk"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["home-studio-button"].exists)
         capture("Home")
-        app.buttons["collection-photos"].tap()
-        XCTAssertTrue(app.navigationBars["图片"].waitForExistence(timeout: 5))
+
+        app.buttons["home-studio-button"].tap()
+        XCTAssertTrue(app.navigationBars["发布工作台"].waitForExistence(timeout: 5))
+        capture("Publishing studio")
+        app.buttons["关闭"].firstMatch.tap()
 
         app.tabBars.buttons["博客"].tap()
         let article = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "article-")).firstMatch

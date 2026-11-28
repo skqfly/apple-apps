@@ -10,6 +10,10 @@ extension Color {
     static var appAccent: Color {
         AppTheme.shared.accentColor
     }
+
+    static func adaptiveAccent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? actionAccentOnDark : actionAccent
+    }
 }
 
 extension View {

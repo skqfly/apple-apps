@@ -10,6 +10,7 @@ struct TalksScreen: View {
     let authorName: String
     let avatarURL: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var composer = false
     @State private var editing: TalkPost?
     @State private var viewing: TalkGallerySelection?
@@ -44,7 +45,7 @@ struct TalksScreen: View {
                 if let notice {
                     Text(notice)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.appAccent)
+                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
                         .liquidGlassCapsule(interactive: false)
@@ -96,14 +97,14 @@ struct TalksScreen: View {
             .frame(maxWidth: .infinity)
         }
         .appPageBackground()
-        .appNavigationTitle("说说")
+        .appLargeNavigationTitle("说说")
         .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索说说")
         .toolbar { composeToolbar }
         .sheet(isPresented: $composer) {
-            TalkEditorSheet(post: nil, library: library) { showNotice("已保存到未发表") }
+            TalkEditorSheet(post: nil, library: library) { showNotice("已保存说说，可在首页一键推送至网站") }
         }
         .sheet(item: $editing) { post in
-            TalkEditorSheet(post: post, library: library) { showNotice("已保存修改；公开内容将在“发布与同步”中推送后更新") }
+            TalkEditorSheet(post: post, library: library) { showNotice("已保存修改，可在首页一键推送后更新线上网站") }
         }
         .fullScreenCover(item: $viewing) { selection in
             MediaViewer(items: selection.items, initialIndex: selection.initialIndex)
@@ -179,7 +180,7 @@ struct TalksScreen: View {
         do {
             try library.setTalkState(post, to: state)
             switch state {
-            case .published: showNotice("已加入发表队列，可从首页右上角的「更多」进入「发布与同步」")
+            case .published: showNotice("已加入发表队列，可在首页一键推送至线上网站")
             case .unpublished: showNotice("已设为未发表")
             case .deleted: showNotice("已移到回收站")
             }
@@ -315,6 +316,11 @@ private struct TalkTimelineRow: View {
                 Button("发表", systemImage: "arrow.up.circle") { changeState(.published) }
             }
             Button("移到回收站", systemImage: "trash", role: .destructive, action: delete)
+            if !canManage {
+                Section {
+                    Text("登录 GitHub 后可推送到线上网站")
+                }
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .semibold))

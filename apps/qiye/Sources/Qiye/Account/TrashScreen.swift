@@ -132,17 +132,11 @@ struct TrashScreen: View {
                             .font(.subheadline.weight(isSelected ? .semibold : .medium))
                         Text(count.formatted())
                             .font(.caption2.weight(.semibold).monospacedDigit())
-                            .opacity(0.80)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule().fill(
-                                    isSelected ? Color.white.opacity(0.2) : Color.secondary.opacity(0.12)
-                                )
-                            )
+                            .opacity(0.82)
                     }
+                    .padding(.horizontal, 4)
                 }
-                .contentActionStyle(isSelected ? .prominent : .standard)
+                .nativeFilterCapsuleStyle(isSelected: isSelected)
                 .accessibilityLabel("\(item.rawValue)，\(count) 项")
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }

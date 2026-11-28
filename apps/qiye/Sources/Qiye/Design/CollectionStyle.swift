@@ -11,7 +11,7 @@ struct CollectionPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35)
             .animation(reduceMotion ? nil : CollectionStyle.spring, value: configuration.isPressed)
     }
 }
@@ -21,9 +21,17 @@ struct CollectionFilterBar<Content: View>: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) { content }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
+            if #available(iOS 26, *) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) { content }
+                        .padding(.horizontal, AppPageLayout.horizontalInset)
+                        .padding(.vertical, 6)
+                }
+            } else {
+                HStack(spacing: 8) { content }
+                    .padding(.horizontal, AppPageLayout.horizontalInset)
+                    .padding(.vertical, 6)
+            }
         }
     }
 }
@@ -40,8 +48,11 @@ struct CollectionFilterChip: View {
             Haptics.selection()
         } label: {
             Text(title)
+                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                .padding(.horizontal, 4)
         }
-        .contentActionStyle(isSelected ? .prominent : .standard)
+        .nativeFilterCapsuleStyle(isSelected: isSelected)
+        .frame(minHeight: 36)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -92,7 +103,30 @@ struct CollectionSearchField: View {
         .frame(minHeight: ButtonMetrics.minimumHitSide)
         .padding(.leading, 14)
         .padding(.trailing, text.isEmpty ? 14 : 0)
-        .background(Color.appSurface, in: .rect(cornerRadius: 16))
+        .collectionSurface(radius: 16)
+    }
+}
+
+private struct CollectionSurfaceModifier: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(Color.appSurface, in: shape)
+            .overlay {
+                shape
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.065) : Color.black.opacity(0.055),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: colorScheme == .dark ? .clear : Color.black.opacity(0.028),
+                radius: 8, y: 2
+            )
     }
 }
 
@@ -112,13 +146,8 @@ extension View {
         } else { self }
     }
 
-    func collectionSurface(radius: CGFloat = 22) -> some View {
-        background(Color.appSurface, in: .rect(cornerRadius: radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Color.primary.opacity(0.045), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
+    func collectionSurface(radius: CGFloat = 20) -> some View {
+        modifier(CollectionSurfaceModifier(radius: radius))
     }
 }
 
@@ -128,13 +157,20 @@ extension EnvironmentValues {
 
 enum AppPageLayout {
     static let horizontalInset: CGFloat = 16
-    static let topInset: CGFloat = 12
+    static let topInset: CGFloat = 8
 }
 
 extension View {
+    /// Inline navigation bar title for secondary pages, sheets, and editors.
     func appNavigationTitle(_ title: String) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Native Large Title for top-level root tabs, collapsing smoothly on scroll.
+    func appLargeNavigationTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
     }
 
     func appContentTitle() -> some View {

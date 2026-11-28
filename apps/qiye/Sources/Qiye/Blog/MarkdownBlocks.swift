@@ -1,29 +1,52 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct MarkdownBlocks: View {
     private let blocks: [MarkdownBlock]
     private let baseURL: URL
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var activeFigure: ArticleFigureSelection?
 
     init(_ markdown: String, baseURL: URL = GitHubRepository.websiteURL) {
         blocks = MarkdownBlock.parse(markdown)
         self.baseURL = baseURL
     }
 
+    private struct ArticleFigureSelection: Identifiable {
+        let id = UUID()
+        let initialIndex: Int
+    }
+
+    private var galleryItems: [MediaViewerItem] {
+        blocks.compactMap { block in
+            guard case let .image(_, source, link) = block.kind,
+                  link == nil,
+                  let url = imageURL(source),
+                  url.pathExtension.lowercased() != "svg" else { return nil }
+            return MediaViewerItem(id: "md-img-\(block.id)", url: url)
+        }
+    }
+
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 18) {
             ForEach(blocks) { block in
-                blockView(block.kind)
+                blockView(block)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .textSelection(.enabled)
-        .tint(.appAccent)
+        .tint(Color.adaptiveAccent(colorScheme))
+        .fullScreenCover(item: $activeFigure) { selection in
+            MediaViewer(items: galleryItems, initialIndex: selection.initialIndex)
+        }
     }
 
     @ViewBuilder
-    private func blockView(_ kind: MarkdownBlock.Kind) -> some View {
-        switch kind {
+    private func blockView(_ block: MarkdownBlock) -> some View {
+        switch block.kind {
         case let .heading(level, text):
             Text(inline(text))
                 .font(headingFont(level)).fontWeight(.semibold)
@@ -32,21 +55,10 @@ struct MarkdownBlocks: View {
         case let .paragraph(text):
             Text(inline(text)).font(.body).lineSpacing(5)
         case let .code(language, source):
-            VStack(alignment: .leading, spacing: 10) {
-                if !language.isEmpty { Text(language).font(.caption).foregroundStyle(.secondary) }
-                ScrollView(.horizontal) {
-                    Text(verbatim: source)
-                        .font(.system(.callout, design: .monospaced))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.bottom, 2)
-                }
-                .accessibilityLabel(language.isEmpty ? "代码" : "\(language) 代码")
-            }
-            .padding(16)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+            MarkdownCodeCard(language: language, source: source)
         case let .quote(text):
             HStack(alignment: .top, spacing: 12) {
-                RoundedRectangle(cornerRadius: 2).fill(Color.appAccent).frame(width: 3)
+                RoundedRectangle(cornerRadius: 2).fill(Color.adaptiveAccent(colorScheme)).frame(width: 3)
                 Text(inline(text)).foregroundStyle(.secondary).lineSpacing(4)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -61,8 +73,18 @@ struct MarkdownBlocks: View {
             if let url = imageURL(source) {
                 if let link, let destination = imageURL(link) {
                     Link(destination: destination) { markdownImage(url: url, alt: alt) }
+                } else if url.pathExtension.lowercased() == "svg" {
+                    markdownImage(url: url, alt: alt)
                 } else {
-                    Link(destination: url) { markdownImage(url: url, alt: alt) }
+                    Button {
+                        Haptics.light()
+                        let itemID = "md-img-\(block.id)"
+                        let index = galleryItems.firstIndex { $0.id == itemID } ?? 0
+                        activeFigure = ArticleFigureSelection(initialIndex: index)
+                    } label: {
+                        markdownImage(url: url, alt: alt)
+                    }
+                    .buttonStyle(CollectionPressStyle())
                 }
             } else {
                 Label(alt.isEmpty ? "图片地址不可用" : alt, systemImage: "photo")
@@ -127,9 +149,16 @@ struct MarkdownBlocks: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: 600)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
+                    lineWidth: 1
+                )
+        }
         .accessibilityLabel(alt.isEmpty ? "文章图片" : alt)
-        .accessibilityHint("轻点查看原图")
+        .accessibilityHint("轻点在应用内全屏查看")
     }
 
     private func remoteMarkdownImage(url: URL) -> some View {
@@ -138,11 +167,71 @@ struct MarkdownBlocks: View {
             case let .success(image):
                 image.resizable().scaledToFit()
             case .failure:
-                Label("图片暂时无法加载，轻点在浏览器打开", systemImage: "photo")
+                Label("图片暂时无法加载", systemImage: "photo")
                     .font(.callout).foregroundStyle(.secondary).padding(24)
             default:
                 ProgressView().frame(maxWidth: .infinity).frame(height: 180)
             }
+        }
+    }
+}
+
+private struct MarkdownCodeCard: View {
+    let language: String
+    let source: String
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(language.isEmpty ? "代码" : language)
+                    .font(.caption.weight(.medium).monospaced())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    copyCode()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        Text(copied ? "已复制" : "复制")
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(copied ? Color.adaptiveAccent(colorScheme) : .secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .textSelection(.disabled)
+                .accessibilityLabel(copied ? "已复制代码" : "复制代码")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(verbatim: source)
+                    .font(.system(.callout, design: .monospaced))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.bottom, 2)
+            }
+            .accessibilityLabel(language.isEmpty ? "代码" : "\(language) 代码")
+        }
+        .padding(14)
+        .collectionSurface(radius: 16)
+        .onDisappear { resetTask?.cancel() }
+    }
+
+    private func copyCode() {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = source
+        #endif
+        Haptics.selection()
+        copied = true
+        resetTask?.cancel()
+        resetTask = Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            copied = false
         }
     }
 }
@@ -177,6 +266,6 @@ private struct MarkdownTable: View {
             }
             .padding(14)
         }
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .collectionSurface(radius: 14)
     }
 }

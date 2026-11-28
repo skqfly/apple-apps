@@ -25,7 +25,6 @@ struct PhotosScreen: View {
     @State private var hoveredPhotoID: String?
     @State private var isSelecting = false
     @State private var selectedPhotoIDs: Set<String> = []
-    @State private var photoFrames: [String: CGRect] = [:]
     @Namespace private var photoZoom
 
     private var columns: [GridItem] {
@@ -45,13 +44,10 @@ struct PhotosScreen: View {
     private var selectedPhotos: [WebsitePhoto] {
         visiblePhotos.filter { selectedPhotoIDs.contains($0.id) }
     }
-    private var canBatchPublish: Bool {
-        canPublish
-    }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 if !isSelecting {
                     ContentStatusPicker(
                         selection: $status,
@@ -70,7 +66,6 @@ struct PhotosScreen: View {
                 if isBusy { ProgressView("正在保存照片…") }
 
                 photoGrid
-                    .coordinateSpace(name: "PhotoGridSpace")
             }
             .padding(.horizontal, AppPageLayout.horizontalInset)
             .padding(.top, AppPageLayout.topInset)
@@ -78,7 +73,8 @@ struct PhotosScreen: View {
         }
         .scrollPosition(id: $scrollPhotoID, anchor: .center)
         .appPageBackground()
-        .appNavigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
+        .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
+        .navigationBarTitleDisplayMode(isSelecting ? .inline : .large)
         .toolbar { topBarToolbar }
         .refreshable { await refresh() }
         .task {
@@ -125,7 +121,7 @@ struct PhotosScreen: View {
         }
     }
 
-    // MARK: - Navigation Bar Actions
+    // MARK: - Official iOS 26 / 27 Navigation Bar Actions
 
     @ToolbarContentBuilder
     private var topBarToolbar: some ToolbarContent {
@@ -139,7 +135,7 @@ struct PhotosScreen: View {
             }
 
             ToolbarItem(placement: .topBarTrailing) {
-                let allSelected = selectedPhotoIDs.count == visiblePhotos.count
+                let allSelected = !visiblePhotos.isEmpty && selectedPhotoIDs.count == visiblePhotos.count
                 Button {
                     Haptics.selection()
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
@@ -157,13 +153,9 @@ struct PhotosScreen: View {
                 }
             }
         } else {
-            ToolbarItem(placement: .topBarTrailing) {
+            // Unified iOS 26/27 dual-icon Liquid Glass capsule (Select + Add)
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 selectButton
-            }
-            if #available(iOS 26, *) {
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 addButton
             }
         }
@@ -174,7 +166,7 @@ struct PhotosScreen: View {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { isSelecting = true }
             Haptics.medium()
         } label: {
-            ToolbarActionIcon("选择照片", systemImage: "checkmark")
+            ToolbarActionIcon("选择照片", systemImage: "checkmark.circle")
         }
         .disabled(visiblePhotos.isEmpty || isBusy)
         .accessibilityLabel("选择照片")
@@ -188,10 +180,10 @@ struct PhotosScreen: View {
         .disabled(isBusy)
         .accessibilityLabel("添加照片")
         .accessibilityIdentifier("photo-add-button")
-        .accessibilityHint("保存到未发表，预览后可发表")
+        .accessibilityHint("保存到已下架，预览后可发表")
     }
 
-    // MARK: - Photo Grid with Swipe to Select
+    // MARK: - Photo Grid
 
     @ViewBuilder
     private var photoGrid: some View {
@@ -206,15 +198,6 @@ struct PhotosScreen: View {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(visiblePhotos) { photo in
                     photoCell(photo)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear
-                                    .preference(
-                                        key: PhotoFramePreferenceKey.self,
-                                        value: [photo.id: geo.frame(in: .named("PhotoGridSpace"))]
-                                    )
-                            }
-                        )
                         .id(PhotoSelection.website(photo).id)
                 }
                 if status == .unpublished {
@@ -232,9 +215,6 @@ struct PhotosScreen: View {
                 }
             }
             .scrollTargetLayout()
-            .onPreferenceChange(PhotoFramePreferenceKey.self) { frames in
-                photoFrames = frames
-            }
             .onDrop(of: [.text], delegate: PhotoReorderDrop(
                 destinationID: nil, draggingID: $draggingPhotoID,
                 hoveredID: $hoveredPhotoID, library: library
@@ -257,6 +237,14 @@ struct PhotosScreen: View {
             }
             .background(.quaternary)
             .clipShape(.rect(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            }
             .contentShape(.rect)
     }
 
@@ -279,7 +267,6 @@ struct PhotosScreen: View {
         }
     }
 
-    // Official Apple Photos Style Checkmark Selection (Right-Bottom Checkmark, No Heavy Border)
     private func selectableCell(_ photo: WebsitePhoto) -> some View {
         let isSelected = selectedPhotoIDs.contains(photo.id)
         return Button {
@@ -329,7 +316,7 @@ struct PhotosScreen: View {
         .zIndex(draggingPhotoID == photo.id ? 1 : 0)
         .overlay {
             if hoveredPhotoID == photo.id && draggingPhotoID != photo.id {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.appAccent, lineWidth: 2.5)
             }
         }
@@ -409,7 +396,7 @@ struct PhotosScreen: View {
     private func trashSelected() {
         let count = selectedPhotoIDs.count
         applyBatch(to: .deleted) { try library.setPhotoState($0, to: .deleted) }
-        report("已将 \(count) 张照片移到个人中心回收站，网站变更会在首页推送后生效。")
+        report("已将 \(count) 张照片移到个人中心回收站，可在首页一键推送后同步到网站。")
     }
 
     private func applyBatch(to target: ContentStatusFilter, _ operation: (WebsitePhoto) throws -> Void) {
@@ -420,7 +407,7 @@ struct PhotosScreen: View {
         }
         exitSelection()
         if target != .deleted {
-            report("已处理 \(count) 张照片（\(target == .unpublished ? "已下架" : target.title)）。网站变更会在首页推送后生效。")
+            report("已处理 \(count) 张照片（\(target == .unpublished ? "已下架" : target.title)），可在首页一键推送后同步到网站。")
         }
     }
 
@@ -463,15 +450,6 @@ struct PhotosScreen: View {
             }
         }
         return failures
-    }
-}
-
-// MARK: - PreferenceKey for Swipe to Select
-
-private struct PhotoFramePreferenceKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue()) { $1 }
     }
 }
 

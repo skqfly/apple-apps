@@ -7,6 +7,7 @@ struct AccountScreen: View {
     let offlineError: String?
     let isSyncingOffline: Bool
     let refreshOffline: () async -> Void
+    var openStudio: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "dark"
     #if DEBUG
@@ -41,7 +42,20 @@ struct AccountScreen: View {
                     }
                 }
 
-                Section("管理") {
+                Section("站点与内容") {
+                    if let openStudio {
+                        Button(action: openStudio) {
+                            HStack {
+                                Label("发布工作台", systemImage: "tray.and.arrow.up")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+
                     NavigationLink {
                         TrashScreen(library: library)
                     } label: {
@@ -62,13 +76,7 @@ struct AccountScreen: View {
                     NavigationLink {
                         WebsiteSettingsScreen()
                     } label: {
-                        Label("网站与博客", systemImage: "globe")
-                    }
-
-                    NavigationLink {
-                        PublishingSettingsScreen()
-                    } label: {
-                        Label("发布与同步", systemImage: "arrow.triangle.2.circlepath")
+                        Label("网站与部署信息", systemImage: "globe")
                     }
 
                     NavigationLink {
@@ -108,6 +116,7 @@ struct AccountScreen: View {
                     } label: {
                         ToolbarActionIcon("完成", systemImage: "checkmark")
                     }
+                    .toolbarConfirmationStyle()
                 }
             }
         }

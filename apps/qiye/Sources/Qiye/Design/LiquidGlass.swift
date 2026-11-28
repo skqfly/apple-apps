@@ -38,7 +38,10 @@ enum Haptics {
     }
 }
 
+// MARK: - Official iOS 26 / 27 Toolbar & Capsule Styles
+
 extension View {
+    /// Official iOS 26+ prominent glass confirmation action for modal sheets and editors.
     @ViewBuilder
     func toolbarConfirmationStyle() -> some View {
         if #available(iOS 26, *) {
@@ -46,7 +49,27 @@ extension View {
                 .buttonBorderShape(.circle)
                 .tint(Color.appAccent)
         } else {
-            self
+            tint(Color.appAccent)
+        }
+    }
+
+    /// Official iOS 26+ sub-header filter pill style using native `.glass` / `.glassProminent`
+    /// inside a `GlassEffectContainer`, with clean capsule fallback for iOS 17–18.
+    @ViewBuilder
+    func nativeFilterCapsuleStyle(isSelected: Bool) -> some View {
+        if #available(iOS 26, *) {
+            if isSelected {
+                buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .tint(Color.appAccent)
+            } else {
+                buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+            }
+        } else {
+            contentActionStyle(isSelected ? .prominent : .standard)
         }
     }
 }
@@ -88,9 +111,9 @@ struct ContentActionStyle: ButtonStyle {
             : isProminent ? accent : Color(uiColor: .tertiarySystemFill)
 
         configuration.label
-            .font(size == .large ? .body : .subheadline)
+            .font(size == .large ? .body.weight(.semibold) : .subheadline.weight(.medium))
             .padding(.horizontal, size == .large ? 20 : 14)
-            .padding(.vertical, size == .large ? 14 : 7)
+            .padding(.vertical, size == .large ? 13 : 7)
             .frame(minWidth: size.height, minHeight: size.height)
             .foregroundStyle(foreground)
             .background {
@@ -121,18 +144,32 @@ struct ContentActionChoices<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        Group {
+            if #available(iOS 26, *) {
+                GlassEffectContainer(spacing: 8) {
+                    adaptiveStack
+                }
+            } else {
+                adaptiveStack
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var adaptiveStack: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { content }
                 .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 4) { content }
+            VStack(alignment: .leading, spacing: 6) { content }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 // MARK: - Icon Actions
 
-/// A native label lets the navigation bar size and group its own glass controls.
+/// Pure native `Label` so UINavigationBar / SwiftUI Toolbar on iOS 26 & 27 sizes,
+/// refracts, and merges its own single-circle or grouped-capsule Liquid Glass platters
+/// with zero nested custom backgrounds.
 struct ToolbarActionIcon: View {
     let title: String
     let systemImage: String
@@ -148,7 +185,7 @@ struct ToolbarActionIcon: View {
     }
 }
 
-/// Fixed label geometry for controls outside the system navigation bar.
+/// Fixed label geometry for floating controls outside the system navigation bar.
 struct ActionIcon: View {
     let title: String
     let systemImage: String
@@ -175,55 +212,8 @@ struct ActionHitArea: ViewModifier {
     }
 }
 
-// MARK: - Native Liquid Glass Component Styles (Inspired by LiquidGlassKit & Apple Guidelines)
+// MARK: - Optical Transparency Cards & Floating Capsules
 
-/// Standard iOS 26+ .glass button style with clean Material fallback.
-struct LiquidGlassButtonStyle: ButtonStyle {
-    var isProminent: Bool = false
-    var tintColor: Color = Color.appAccent
-    @Environment(\.colorScheme) private var colorScheme
-
-    func makeBody(configuration: Configuration) -> some View {
-        if #available(iOS 26, *) {
-            if isProminent {
-                configuration.label
-                    .glassEffect(.regular.tint(tintColor).interactive(), in: .capsule)
-                    .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-                    .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-            } else {
-                configuration.label
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-                    .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-            }
-        } else {
-            configuration.label
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background {
-                    if isProminent {
-                        Capsule().fill(tintColor)
-                    } else {
-                        Capsule()
-                            .fill(.ultraThinMaterial.opacity(0.60))
-                            .overlay {
-                                Capsule().strokeBorder(
-                                    colorScheme == .dark ? Color.white.opacity(0.15) : Color.white.opacity(0.55),
-                                    lineWidth: 0.6
-                                )
-                            }
-                    }
-                }
-                .foregroundStyle(isProminent ? Color.white : Color.primary)
-                .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-                .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-        }
-    }
-}
-
-// MARK: - Optical Transparency Cards & Floating Capsules (Never Milky White)
-
-/// Compatibility wrapper for existing content cards in the collection palette.
 struct LiquidGlassCard: ViewModifier {
     var cornerRadius: CGFloat = 20
     var interactive: Bool = false
@@ -233,7 +223,7 @@ struct LiquidGlassCard: ViewModifier {
     }
 }
 
-/// Floating Liquid Glass capsule (for batch operation docks, toolbars, etc.).
+/// Floating Liquid Glass capsule (for media viewer docks, batch bars, notices).
 struct LiquidGlassCapsule: ViewModifier {
     var interactive: Bool = true
     @Environment(\.colorScheme) private var colorScheme
@@ -245,23 +235,23 @@ struct LiquidGlassCapsule: ViewModifier {
         } else {
             content
                 .background(
-                    Capsule().fill(.ultraThinMaterial.opacity(colorScheme == .dark ? 0.45 : 0.50))
+                    Capsule().fill(.ultraThinMaterial.opacity(colorScheme == .dark ? 0.55 : 0.72))
                 )
                 .overlay {
                     Capsule().strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.60),
+                        colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
                         lineWidth: 0.75
                     )
                 }
                 .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.04),
+                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05),
                     radius: 14, y: 4
                 )
         }
     }
 }
 
-/// Standard circular glass modifier.
+/// Standard circular glass modifier for floating controls outside the navigation bar.
 struct LiquidGlassCircle: ViewModifier {
     var size: CGFloat = ButtonMetrics.floatingSide
     @Environment(\.colorScheme) private var colorScheme
@@ -276,12 +266,12 @@ struct LiquidGlassCircle: ViewModifier {
             content
                 .frame(width: size, height: size)
                 .background(
-                    Circle().fill(.ultraThinMaterial.opacity(0.50))
+                    Circle().fill(.ultraThinMaterial.opacity(0.58))
                 )
                 .overlay {
                     Circle()
                         .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.55),
+                            colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
                             lineWidth: 0.75
                         )
                 }
@@ -289,8 +279,6 @@ struct LiquidGlassCircle: ViewModifier {
         }
     }
 }
-
-// MARK: - Convenient View Extensions
 
 extension View {
     func liquidGlassCircle(size: CGFloat = ButtonMetrics.floatingSide) -> some View {
@@ -306,12 +294,22 @@ extension View {
     }
 }
 
+/// Floating multi-button action capsule (used in MediaViewer, Photos batch bar, TalkEditor).
+/// Wrapped in `GlassEffectContainer` on iOS 26+ per Apple's Liquid Glass guidelines.
 struct GlassActionGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(spacing: ButtonMetrics.floatingSpacing) { content }
-            .padding(.horizontal, ButtonMetrics.floatingInset)
-            .liquidGlassCapsule(interactive: false)
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: ButtonMetrics.floatingSpacing) {
+                HStack(spacing: ButtonMetrics.floatingSpacing) { content }
+                    .padding(.horizontal, ButtonMetrics.floatingInset)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+            }
+        } else {
+            HStack(spacing: ButtonMetrics.floatingSpacing) { content }
+                .padding(.horizontal, ButtonMetrics.floatingInset)
+                .liquidGlassCapsule(interactive: false)
+        }
     }
 }

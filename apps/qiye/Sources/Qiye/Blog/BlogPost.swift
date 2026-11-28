@@ -10,14 +10,41 @@ struct BlogPost: Identifiable, Hashable, Sendable {
     let metadata: [String: String]
 
     var category: String? { metadata["category"] }
+    var imageAlt: String? { metadata["image.alt"] }
+
     var imageURL: URL? {
         guard let value = metadata["image.url"] ?? metadata["image"],
               !value.hasPrefix("{"), !value.isEmpty else { return nil }
         return URL(string: value, relativeTo: GitHubRepository.websiteURL).map { WebsiteMedia.currentURL($0.absoluteURL) }
     }
+
+    /// Distinguishes an article-specific cover illustration from the site-wide `/logo.svg` fallback.
+    var hasCustomCover: Bool {
+        guard let url = imageURL else { return false }
+        return url.path.lowercased() != "/logo.svg"
+    }
+
     var websiteURL: URL {
         let slug = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
         return GitHubRepository.websiteURL.appending(path: "blog/\(slug)")
+    }
+
+    /// Estimates reading duration in minutes for mixed Chinese/English technical articles.
+    var estimatedReadingMinutes: Int {
+        var units = 0
+        var inAsciiWord = false
+        for scalar in body.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) || CharacterSet.punctuationCharacters.contains(scalar) {
+                inAsciiWord = false
+            } else if scalar.value >= 0x2E80 {
+                units += 1
+                inAsciiWord = false
+            } else if !inAsciiWord {
+                units += 1
+                inAsciiWord = true
+            }
+        }
+        return max(1, Int(ceil(Double(units) / 340.0)))
     }
 
     static func parse(_ markdown: String, path: String) -> BlogPost {

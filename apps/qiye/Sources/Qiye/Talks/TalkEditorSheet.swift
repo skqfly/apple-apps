@@ -116,7 +116,7 @@ struct TalkEditorSheet: View {
 
                     // Explanatory prompt
                     Text(publishState == .published
-                        ? "选择「已发表」将加入首页待推送队列，推送后即刻同步至线上网站。"
+                        ? "选择「已发表」将加入待推送队列，在首页点击「一键推送」即可同步至线上网站。"
                         : "选择「未发表」将作为草稿仅保留在本机，随时可修改或转为发表。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -232,11 +232,20 @@ struct TalkEditorSheet: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay { image().allowsHitTesting(false) }
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 Button(action: remove) {
-                    ActionIcon("移除图片", systemImage: "xmark")
-                        .liquidGlassCircle()
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(.black.opacity(0.58), in: Circle())
+                        .overlay {
+                            Circle().strokeBorder(.white.opacity(0.24), lineWidth: 0.7)
+                        }
+                        .padding(6)
+                        .frame(minWidth: 38, minHeight: 38, alignment: .topTrailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(CollectionPressStyle())
                 .accessibilityLabel("移除图片")
@@ -252,8 +261,9 @@ struct TalkEditorSheet: View {
             }
         } label: {
             Label(title, systemImage: isSelected ? "checkmark" : "circle")
+                .padding(.horizontal, 4)
         }
-        .contentActionStyle(isSelected ? .prominent : .standard)
+        .nativeFilterCapsuleStyle(isSelected: isSelected)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 

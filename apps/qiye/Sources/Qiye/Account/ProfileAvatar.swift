@@ -1,16 +1,25 @@
 import SwiftUI
 
+/// Compact avatar badge for the Home navigation bar leading slot.
+/// Displays the GitHub avatar when signed in, or the warm brand mark when signed out.
 struct ProfileAvatar: View {
     let isSignedIn: Bool
     let avatarURL: URL?
-    private let size: CGFloat = 38
+    private let size: CGFloat = 32
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         avatar
             .frame(width: size, height: size)
             .clipShape(Circle())
-            .padding(3)
-            .modifier(ProfileGlassRing())
+            .overlay {
+                Circle()
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                        lineWidth: 0.8
+                    )
+            }
+            .frame(minWidth: 36, minHeight: 36)
             .contentShape(Circle())
             .accessibilityHidden(true)
     }
@@ -22,33 +31,20 @@ struct ProfileAvatar: View {
                 if let image = phase.image {
                     image.resizable().scaledToFill()
                 } else {
-                    placeholder
+                    brandBadge
                 }
             }
         } else {
-            placeholder
+            brandBadge
         }
     }
 
-    private var placeholder: some View {
-        Image(systemName: "person.crop.circle")
-            .resizable()
-            .scaledToFit()
-            .foregroundStyle(Color.appAccent)
-            .padding(1)
-            .background(Color.appSurface, in: Circle())
-    }
-}
-
-/// A pressable ring. iOS 26 uses interactive Liquid Glass; earlier systems use a translucent ring.
-struct ProfileGlassRing: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: .circle)
-        } else {
-            content
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay { Circle().strokeBorder(.primary.opacity(0.16), lineWidth: 0.6) }
+    private var brandBadge: some View {
+        ZStack {
+            Color(red: 0.953, green: 0.937, blue: 0.918)
+            Image(systemName: isSignedIn ? "person.crop.circle.fill" : "diamond.circle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(red: 0.14, green: 0.13, blue: 0.12))
         }
     }
 }

@@ -57,8 +57,19 @@ struct AppNavigationView: View {
         .appPageBackground()
         .tint(.primary)
         .sheet(isPresented: $showingAccount) {
-            AccountScreen(store: account, library: library, offlineError: offlineError,
-                          isSyncingOffline: isSyncingOffline, refreshOffline: refreshOfflineWebsite)
+            AccountScreen(
+                store: account,
+                library: library,
+                offlineError: offlineError,
+                isSyncingOffline: isSyncingOffline,
+                refreshOffline: refreshOfflineWebsite,
+                openStudio: {
+                    showingAccount = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showingStudio = true
+                    }
+                }
+            )
         }
         .sheet(isPresented: $showingStudio) {
             NavigationStack {
@@ -146,10 +157,20 @@ struct AppNavigationView: View {
             Group {
                 switch section {
                 case .home:
-                    CollectionsScreen(blog: blog, photos: photos, library: library,
-                                      directory: directory, canEditDirectory: account.isSignedIn, open: { section in
-                                          selectedSection = section
-                                      }, showAccount: { showingAccount = true }, showStudio: { showingStudio = true })
+                    CollectionsScreen(
+                        dashboard: dashboard,
+                        pending: pending,
+                        repository: repository,
+                        blog: blog,
+                        photos: photos,
+                        talks: talks,
+                        library: library,
+                        directory: directory,
+                        isSignedIn: account.isSignedIn,
+                        open: { target in selectedSection = target },
+                        showAccount: { showingAccount = true },
+                        showStudio: { showingStudio = true }
+                    )
                 case .photos:
                     PhotosScreen(store: photos, repository: repository, pending: pending, library: library, canPublish: account.isSignedIn)
                 case .blog:
@@ -160,7 +181,6 @@ struct AppNavigationView: View {
             }
         }
     }
-
 }
 
 extension EnvironmentValues {

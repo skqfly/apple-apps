@@ -34,7 +34,7 @@ struct HomeScreen: View {
             .padding(.bottom, 96)
         }
         .appPageBackground()
-        .appNavigationTitle("发布与同步")
+        .appNavigationTitle("发布工作台")
         .toolbar { headerActions }
         .sheet(isPresented: $showsPendingDetails) {
             pendingDetails
@@ -296,6 +296,7 @@ struct HomeScreen: View {
                     } label: {
                         ToolbarActionIcon("完成", systemImage: "checkmark")
                     }
+                    .toolbarConfirmationStyle()
                 }
             }
         }
@@ -401,6 +402,7 @@ struct HomeScreen: View {
                     } label: {
                         ToolbarActionIcon("完成", systemImage: "checkmark")
                     }
+                    .toolbarConfirmationStyle()
                 }
             }
         }

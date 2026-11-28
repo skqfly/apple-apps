@@ -3,6 +3,7 @@ import SwiftUI
 struct ContributionCalendarView: View {
     let calendar: DashboardContributions
     var isLoading = false
+    var compact = false
     @State private var selectedDayID: String?
     @State private var visibleWeekID: String?
     @State private var selectedYear: Int?
@@ -11,7 +12,8 @@ struct ContributionCalendarView: View {
     @ScaledMetric(relativeTo: .caption2) private var monthLabelWidth: CGFloat = 32
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let gap: CGFloat = 3
+    @Environment(\.colorScheme) private var colorScheme
+    private let gap: CGFloat = 3.2
 
     private var tileSize: CGFloat {
         dynamicTypeSize.isAccessibilitySize ? max(44, scaledTileSize) : scaledTileSize
@@ -30,15 +32,63 @@ struct ContributionCalendarView: View {
     var body: some View {
         VStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 12) {
-                header
-                summary
+                if compact {
+                    compactHeader
+                } else {
+                    header
+                    summary
+                }
                 calendarGrid.environment(\.layoutDirection, .leftToRight)
             }
-            .padding(14)
+            .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .collectionSurface(radius: 16)
+            .collectionSurface(radius: 20)
 
-            recentActivity
+            if !compact {
+                recentActivity
+            }
+        }
+    }
+
+    private var compactHeader: some View {
+        let totals = calendar.weekTotals
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 12))
+
+        return layout {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("GitHub 连续活跃")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if isLoading {
+                        ProgressView().controlSize(.mini)
+                            .accessibilityLabel("正在更新贡献活动")
+                    }
+                }
+                Text("\(calendar.currentStreak) 天")
+                    .font(.title2.bold())
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+                yearMenuButton
+                HStack(spacing: 6) {
+                    if let total = calendar.total {
+                        Text("近一年 \(total.formatted()) 次")
+                            .foregroundStyle(.secondary)
+                    }
+                    if let current = totals.current {
+                        Text("本周 +\(current.formatted())")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    }
+                }
+                .font(.caption2.monospacedDigit())
+            }
         }
     }
 
@@ -72,6 +122,7 @@ struct ContributionCalendarView: View {
                 if let current = totals.current {
                     Text(current.formatted())
                         .font(.title2.bold())
+                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
                         .monospacedDigit()
                     if let previous = totals.previous {
                         let difference = current - previous
@@ -110,10 +161,10 @@ struct ContributionCalendarView: View {
                         Text(day.count.map { $0.formatted() } ?? "—")
                             .font(.caption.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(day.hasActivity ? Color.appSurface : Color.primary)
+                            .foregroundStyle(day.hasActivity ? Color.white : Color.primary)
                             .padding(.horizontal, 4)
                             .frame(minWidth: 30, minHeight: 30)
-                            .background(day.hasActivity ? Color.primary : tileFill(0), in: Capsule())
+                            .background(day.hasActivity ? Color.appAccent : tileFill(0), in: Capsule())
                         Text(Self.weekdayFormatter.string(from: day.date))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -124,10 +175,10 @@ struct ContributionCalendarView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 15)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .collectionSurface(radius: 16)
+        .collectionSurface(radius: 18)
     }
 
     private var header: some View {
@@ -147,50 +198,54 @@ struct ContributionCalendarView: View {
 
             Spacer(minLength: 8)
 
-            Menu {
-                Picker("年份", selection: Binding(
-                    get: { displayedYear },
-                    set: { year in
-                        Haptics.selection()
-                        scrollTo(year: year)
-                    }
-                )) {
-                    ForEach(availableYears, id: \.self) { year in
-                        Text(verbatim: "\(year) 年").tag(year)
-                    }
-                }
-                .pickerStyle(.inline)
-
-                Button("回到最新", systemImage: "arrow.clockwise") {
-                    Haptics.medium()
-                    selectedYear = nil
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
-                        visibleWeekID = calendar.weeks.last?.id
-                    }
-                }
-
-                Link(destination: DashboardService.profileURL) {
-                    Label("在 GitHub 中查看", systemImage: "arrow.up.right")
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(verbatim: "\(displayedYear)")
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .foregroundStyle(Color.primary)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .menuOrder(.fixed)
-            .buttonStyle(.plain)
-            .accessibilityLabel("选择年份，当前为 \(displayedYear) 年")
+            yearMenuButton
         }
+    }
+
+    private var yearMenuButton: some View {
+        Menu {
+            Picker("年份", selection: Binding(
+                get: { displayedYear },
+                set: { year in
+                    Haptics.selection()
+                    scrollTo(year: year)
+                }
+            )) {
+                ForEach(availableYears, id: \.self) { year in
+                    Text(verbatim: "\(year) 年").tag(year)
+                }
+            }
+            .pickerStyle(.inline)
+
+            Button("回到最新", systemImage: "arrow.clockwise") {
+                Haptics.medium()
+                selectedYear = nil
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+                    visibleWeekID = calendar.weeks.last?.id
+                }
+            }
+
+            Link(destination: DashboardService.profileURL) {
+                Label("在 GitHub 中查看", systemImage: "arrow.up.right")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: "\(displayedYear)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+            .frame(minHeight: compact ? 28 : 36)
+            .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择年份，当前为 \(displayedYear) 年")
     }
 
     // MARK: - Calendar Grid
@@ -295,11 +350,11 @@ struct ContributionCalendarView: View {
                         Haptics.selection()
                         selectedDayID = day.id
                     } label: {
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: 3.2, style: .continuous)
                             .fill(tileFill(day.level))
                             .overlay {
                                 if selectedDayID == day.id {
-                                    RoundedRectangle(cornerRadius: 3)
+                                    RoundedRectangle(cornerRadius: 3.2, style: .continuous)
                                         .strokeBorder(Color.primary, lineWidth: 1.5)
                                 }
                             }
@@ -331,8 +386,15 @@ struct ContributionCalendarView: View {
     }
 
     private func tileFill(_ level: Int) -> Color {
-        let intensity = [0.08, 0.25, 0.44, 0.68, 0.92]
-        return Color.primary.opacity(intensity[min(max(level, 0), intensity.count - 1)])
+        let clampedLevel = min(max(level, 0), 4)
+        guard clampedLevel > 0 else {
+            return Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.05)
+        }
+        let base = colorScheme == .dark ? Color.actionAccentOnDark : Color.actionAccent
+        let ramp: [Double] = colorScheme == .dark
+            ? [0.28, 0.48, 0.72, 0.95]
+            : [0.24, 0.46, 0.70, 0.94]
+        return base.opacity(ramp[clampedLevel - 1])
     }
 
     private static let dateFormatter: DateFormatter = {

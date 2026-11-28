@@ -21,7 +21,7 @@ struct BlogScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 filters
                 articleResults
             }
@@ -29,9 +29,9 @@ struct BlogScreen: View {
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
         .appPageBackground()
-        .appNavigationTitle("博客")
+        .appLargeNavigationTitle("博客")
         .searchable(text: Binding(get: { store.query }, set: { store.query = $0 }),
-                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索博客")
+                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索文章标题、标签或正文")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -40,7 +40,7 @@ struct BlogScreen: View {
                         Text("最早优先").tag(false)
                     }
                 } label: {
-                    ToolbarActionIcon("排序", systemImage: "line.3.horizontal.decrease")
+                    ToolbarActionIcon("排序", systemImage: "arrow.up.arrow.down")
                 }
             }
         }
@@ -76,7 +76,7 @@ struct BlogScreen: View {
     }
 
     private var articleResults: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             if let error = store.error { ContentStatus(message: error) { await store.refresh() } }
             if store.isLoading && store.posts.isEmpty {
                 ProgressView("正在读取博客…").frame(maxWidth: .infinity).padding(40)
@@ -115,39 +115,95 @@ struct BlogScreen: View {
 
 struct ArticleCollectionCard: View {
     let post: BlogPost
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.offlineWebsite) private var offlineWebsite
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { metadata }
-                VStack(alignment: .leading, spacing: 4) { metadata }
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 7) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { metadata }
+                    VStack(alignment: .leading, spacing: 4) { metadata }
+                }
+
+                Text(post.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(2)
+
+                if !post.description.isEmpty {
+                    Text(post.description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(2)
+                        .lineLimit(2)
+                }
             }
-            .font(.subheadline)
-            Text(post.title)
-                .font(.title3.weight(.semibold))
-            if !post.description.isEmpty {
-                Text(post.description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if post.hasCustomCover, let coverURL = post.imageURL {
+                coverThumbnail(url: coverURL)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .collectionSurface(radius: 18)
-        .contentShape(.rect(cornerRadius: 18))
+        .collectionSurface(radius: 20)
+        .contentShape(.rect(cornerRadius: 20))
         .multilineTextAlignment(.leading)
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开全文")
     }
 
-    @ViewBuilder private var metadata: some View {
+    @ViewBuilder
+    private var metadata: some View {
         if let category = post.category, !category.isEmpty {
-            Text(category).foregroundStyle(Color.appAccent)
+            Text(category)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(
+                    Color.appAccent.opacity(colorScheme == .dark ? 0.20 : 0.10),
+                    in: Capsule()
+                )
         }
-        if post.date != .distantPast {
-            Text(post.date, format: .dateTime.year().month().day())
-                .foregroundStyle(.secondary)
+        HStack(spacing: 5) {
+            if post.date != .distantPast {
+                Text(post.date, format: .dateTime.year().month().day())
+            }
+            Text("· \(post.estimatedReadingMinutes) 分钟阅读")
         }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+    }
+
+    private func coverThumbnail(url: URL) -> some View {
+        let resolved = offlineWebsite?.imageURL(for: url) ?? url
+        return Group {
+            if resolved.pathExtension.lowercased() == "svg" {
+                DirectorySVG(url: resolved) { Color.secondary.opacity(0.08) }
+            } else if resolved.isFileURL {
+                LocalPhotoImage(url: resolved)
+            } else {
+                AsyncImage(url: resolved) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Color.secondary.opacity(0.08)
+                    }
+                }
+            }
+        }
+        .frame(width: 72, height: 72)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08),
+                    lineWidth: 1
+                )
+        }
+        .accessibilityHidden(true)
     }
 }

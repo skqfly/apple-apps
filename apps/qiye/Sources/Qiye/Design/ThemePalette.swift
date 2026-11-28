@@ -20,7 +20,7 @@ final class AppTheme: @unchecked Sendable {
     }
 
     static let presets: [Preset] = [
-        Preset(id: "emerald", name: "翡翠绿", hex: "#296B58", color: Color(red: 0.1608, green: 0.4196, blue: 0.4431)),
+        Preset(id: "emerald", name: "翡翠绿", hex: "#296B58", color: Color(red: 0.1608, green: 0.4196, blue: 0.3451)),
         Preset(id: "teal", name: "极光青", hex: "#0E8A8A", color: Color(red: 0.055, green: 0.541, blue: 0.541)),
         Preset(id: "blue", name: "克莱因蓝", hex: "#2A64D9", color: Color(red: 0.165, green: 0.392, blue: 0.851)),
         Preset(id: "violet", name: "丁香紫", hex: "#7852FF", color: Color(red: 0.471, green: 0.322, blue: 1.000)),
@@ -30,19 +30,22 @@ final class AppTheme: @unchecked Sendable {
         Preset(id: "slate", name: "石墨灰", hex: "#374151", color: Color(red: 0.216, green: 0.255, blue: 0.318))
     ]
 
-    private let defaultsKey = "customThemeAccentHex"
-    private let lock = NSLock()
+    @ObservationIgnored private let defaultsKey = "customThemeAccentHex"
+    @ObservationIgnored private let lock = NSLock()
 
     var selectedHex: String {
         didSet {
             UserDefaults.standard.set(selectedHex, forKey: defaultsKey)
-            updateAccentColor()
+            updateCachedColor(for: selectedHex)
         }
     }
 
-    private var _accentColor: Color = Color(red: 0.1608, green: 0.4196, blue: 0.4431)
+    @ObservationIgnored private var _accentColor: Color = Color(red: 0.1608, green: 0.4196, blue: 0.3451)
 
+    /// Reading `selectedHex` ensures SwiftUI's `@Observable` tracking refreshes
+    /// every view referencing `Color.appAccent` immediately on palette change.
     var accentColor: Color {
+        _ = selectedHex
         lock.lock()
         defer { lock.unlock() }
         return _accentColor
@@ -51,11 +54,7 @@ final class AppTheme: @unchecked Sendable {
     private init() {
         let stored = UserDefaults.standard.string(forKey: defaultsKey) ?? "#296B58"
         self.selectedHex = stored
-        if let resolved = Color(hex: stored) {
-            self._accentColor = resolved
-        } else {
-            self._accentColor = Self.presets[0].color
-        }
+        self._accentColor = Color(hex: stored) ?? Self.presets[0].color
     }
 
     func selectPreset(_ preset: Preset) {
@@ -64,7 +63,7 @@ final class AppTheme: @unchecked Sendable {
     }
 
     func selectCustomColor(_ color: Color) {
-        if let hex = color.toHex() {
+        if let hex = color.toHex(), hex.uppercased() != selectedHex.uppercased() {
             selectedHex = hex
             Haptics.selection()
         }
@@ -75,13 +74,10 @@ final class AppTheme: @unchecked Sendable {
         Haptics.medium()
     }
 
-    private func updateAccentColor() {
+    private func updateCachedColor(for hex: String) {
+        let resolved = Color(hex: hex) ?? Self.presets[0].color
         lock.lock()
-        if let resolved = Color(hex: selectedHex) {
-            _accentColor = resolved
-        } else {
-            _accentColor = Self.presets[0].color
-        }
+        _accentColor = resolved
         lock.unlock()
     }
 }
@@ -125,13 +121,13 @@ extension Color {
         #endif
     }
 
-    /// Blends the accent toward white so it stays readable as a foreground on dark backgrounds.
+    /// Blends the accent toward white so it stays readable as a foreground on dark surfaces.
     var accentOnDark: Color {
         #if canImport(UIKit)
         let ui = UIColor(self)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
-        let k: CGFloat = 0.45
+        let k: CGFloat = 0.44
         return Color(red: r + (1 - r) * k, green: g + (1 - g) * k, blue: b + (1 - b) * k, opacity: a)
         #else
         return self

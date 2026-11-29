@@ -131,6 +131,9 @@ struct MarkdownBlocks: View {
     }
 
     private func imageURL(_ path: String) -> URL? {
+        if path.hasPrefix("file://"), let local = URL(string: path), local.isFileURL {
+            return local
+        }
         guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
               ["https", "http"].contains(url.scheme ?? "") else { return nil }
         return WebsiteMedia.currentURL(url)
@@ -138,7 +141,9 @@ struct MarkdownBlocks: View {
 
     private func markdownImage(url: URL, alt: String) -> some View {
         Group {
-            if let local = offlineWebsite?.imageURL(for: url) {
+            if url.isFileURL {
+                LocalPhotoImage(url: url, contentMode: .fit, maximumPixelSize: 1_600)
+            } else if let local = offlineWebsite?.imageURL(for: url) {
                 if local.pathExtension.lowercased() == "svg" {
                     DirectorySVG(url: local) { Color.clear }.frame(height: 180)
                 } else {
@@ -183,18 +188,40 @@ private struct MarkdownCodeCard: View {
     @State private var resetTask: Task<Void, Never>?
     @Environment(\.colorScheme) private var colorScheme
 
+    private var recognition: CodeSyntaxHighlighter.Recognition {
+        CodeSyntaxHighlighter.recognize(hint: language, source: source)
+    }
+
+    private var highlightedSource: AttributedString {
+        CodeSyntaxHighlighter.highlight(source, language: recognition.language, scheme: colorScheme)
+    }
+
     var body: some View {
+        let info = recognition
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(language.isEmpty ? "代码" : language)
-                    .font(.caption.weight(.medium).monospaced())
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    if info.isAutoDetected {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    }
+                    Text(info.displayLabel)
+                        .font(.caption.weight(.semibold).monospaced())
+                        .foregroundStyle(info.language == .plain ? .secondary : Color.adaptiveAccent(colorScheme))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.primary.opacity(0.055), in: Capsule())
+
                 Spacer()
+
                 Button {
                     copyCode()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11, weight: .semibold))
                         Text(copied ? "已复制" : "复制")
                     }
                     .font(.caption2.weight(.semibold))
@@ -209,12 +236,13 @@ private struct MarkdownCodeCard: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: source)
+                Text(highlightedSource)
                     .font(.system(.callout, design: .monospaced))
+                    .lineSpacing(3)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.bottom, 2)
             }
-            .accessibilityLabel(language.isEmpty ? "代码" : "\(language) 代码")
+            .accessibilityLabel("\(info.displayLabel) 代码")
         }
         .padding(14)
         .collectionSurface(radius: 16)

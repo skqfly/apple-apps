@@ -3,19 +3,60 @@ import SwiftUI
 @MainActor
 struct BlogScreen: View {
     let store: BlogStore
+    let pending: PendingChangesStore
+    let library: ContentLibraryStore
+    let canPublish: Bool
+    var defaultAuthor: String = "skqfly"
+
+    @State private var statusFilter: ContentStatusFilter?
     @State private var category: String?
     @State private var newestFirst = true
+    @State private var showingComposer = false
+    @State private var editingPost: BlogPost?
+    @State private var deletingPost: BlogPost?
+    @State private var notice: String?
     @Namespace private var articleTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     #if DEBUG
     @State private var screenshotPost: BlogPost?
     @State private var showsScreenshotArticle = false
     @State private var openedScreenshotArticle = false
     #endif
 
-    private var categories: [String] { Array(Set(store.posts.compactMap(\.category))).sorted() }
+    private var allVisiblePosts: [BlogPost] {
+        let managed = library.visibleBlogs()
+        if managed.isEmpty && library.blogs(in: .deleted).isEmpty && !store.posts.isEmpty {
+            return store.posts
+        }
+        return managed
+    }
+
+    private var categories: [String] {
+        Array(Set(allVisiblePosts.compactMap(\.category).filter { !$0.isEmpty })).sorted()
+    }
+
+    private var searchTerm: String {
+        store.query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var posts: [BlogPost] {
-        let filtered = store.filteredPosts.filter { category == nil || $0.category == category }
+        let base: [BlogPost]
+        if let statusFilter {
+            base = library.blogs(in: statusFilter)
+        } else {
+            base = allVisiblePosts
+        }
+        let search = searchTerm
+        let filtered = base.filter { post in
+            let matchesCategory = category == nil || post.category == category
+            guard matchesCategory else { return false }
+            guard !search.isEmpty else { return true }
+            return post.title.localizedStandardContains(search)
+                || post.description.localizedStandardContains(search)
+                || (post.category?.localizedStandardContains(search) ?? false)
+                || post.body.localizedStandardContains(search)
+        }
         return newestFirst ? filtered : Array(filtered.reversed())
     }
 
@@ -23,17 +64,34 @@ struct BlogScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 filters
+
+                if let notice {
+                    Text(notice)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .liquidGlassCapsule(interactive: false)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                        .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
+                }
+
                 articleResults
             }
             .padding(.bottom, 30)
-            .frame(maxWidth: 760).frame(maxWidth: .infinity)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
         .appPageBackground()
         .appLargeNavigationTitle("博客")
-        .searchable(text: Binding(get: { store.query }, set: { store.query = $0 }),
-                    placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索文章标题、标签或正文")
+        .searchable(
+            text: Binding(get: { store.query }, set: { store.query = $0 }),
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索文章标题、标签或正文"
+        )
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Picker("排序", selection: $newestFirst) {
                         Text("最新优先").tag(true)
@@ -42,25 +100,99 @@ struct BlogScreen: View {
                 } label: {
                     ToolbarActionIcon("排序", systemImage: "arrow.up.arrow.down")
                 }
+
+                Button {
+                    Haptics.light()
+                    showingComposer = true
+                } label: {
+                    ToolbarActionIcon("新建文章", systemImage: "plus")
+                }
+                .accessibilityIdentifier("compose-blog")
+                .disabled(pending.isCommitting)
             }
         }
         .navigationDestination(for: BlogPost.self) { post in
+            let detail = BlogDetailScreen(
+                post: post,
+                library: library,
+                canPublish: canPublish,
+                existingCategories: categories,
+                defaultAuthor: defaultAuthor
+            )
             if reduceMotion {
-                BlogDetailScreen(post: post)
+                detail
             } else {
-                BlogDetailScreen(post: post)
-                    .collectionZoomDestination(id: post.id, namespace: articleTransition)
+                detail.collectionZoomDestination(id: post.id, namespace: articleTransition)
             }
         }
-        .refreshable { await store.refresh() }
-        .task { await store.loadIfNeeded() }
+        .sheet(isPresented: $showingComposer) {
+            BlogEditorSheet(
+                post: nil,
+                library: library,
+                existingCategories: categories,
+                defaultAuthor: defaultAuthor
+            ) { _, state in
+                showNotice(state == .published ? "已保存文章并加入发布队列，可在首页一键推送" : "已保存为未发表草稿")
+            }
+        }
+        .sheet(item: $editingPost) { target in
+            BlogEditorSheet(
+                post: target,
+                library: library,
+                existingCategories: categories,
+                defaultAuthor: defaultAuthor
+            ) { _, state in
+                showNotice(state == .published ? "已更新文章并加入发布队列，可在首页一键推送" : "已保存修改到未发表草稿")
+            }
+        }
+        .confirmationDialog(
+            "移到回收站？",
+            isPresented: Binding(get: { deletingPost != nil }, set: { if !$0 { deletingPost = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("移到回收站", role: .destructive) {
+                if let target = deletingPost {
+                    changeState(target, to: .deleted)
+                }
+                deletingPost = nil
+            }
+            Button("取消", role: .cancel) { deletingPost = nil }
+        } message: {
+            Text("文章将移入个人中心的回收站；若已发表，推送后将从线上网站移除。")
+        }
+        .refreshable {
+            await store.refresh()
+            library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
+        }
+        .task {
+            library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
+            await store.loadIfNeeded()
+            library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
+        }
+        .onChange(of: store.posts) { _, updated in
+            library.syncBlogs(updated, authoritative: store.hasRemoteSnapshot)
+        }
+        .onChange(of: pending.committedRevision) {
+            Task {
+                await store.refresh()
+                library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
+            }
+        }
         #if DEBUG
         .navigationDestination(isPresented: $showsScreenshotArticle) {
-            if let screenshotPost { BlogDetailScreen(post: screenshotPost) }
+            if let screenshotPost {
+                BlogDetailScreen(
+                    post: screenshotPost,
+                    library: library,
+                    canPublish: canPublish,
+                    existingCategories: categories,
+                    defaultAuthor: defaultAuthor
+                )
+            }
         }
         .task(id: store.posts.first?.id) {
             guard ProcessInfo.processInfo.arguments.contains("--article"), !openedScreenshotArticle,
-                  let post = store.posts.first(where: { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
+                  let post = allVisiblePosts.first(where: { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return }
             openedScreenshotArticle = true
             screenshotPost = post
             showsScreenshotArticle = true
@@ -70,35 +202,80 @@ struct BlogScreen: View {
 
     private var filters: some View {
         CollectionFilterBar {
-            categoryButton("全部", value: nil)
-            ForEach(categories, id: \.self) { value in categoryButton(value, value: value) }
+            CollectionFilterChip(title: "全部", isSelected: statusFilter == nil && category == nil) {
+                statusFilter = nil
+                category = nil
+            }
+            .accessibilityIdentifier("blog-filter-all")
+
+            CollectionFilterChip(title: ContentStatusFilter.published.title, isSelected: statusFilter == .published) {
+                statusFilter = (statusFilter == .published ? nil : .published)
+            }
+            .accessibilityIdentifier("blog-filter-published")
+
+            CollectionFilterChip(title: ContentStatusFilter.unpublished.title, isSelected: statusFilter == .unpublished) {
+                statusFilter = (statusFilter == .unpublished ? nil : .unpublished)
+            }
+            .accessibilityIdentifier("blog-filter-unpublished")
+
+            if !categories.isEmpty {
+                Divider()
+                    .frame(height: 16)
+                    .padding(.horizontal, 2)
+
+                ForEach(categories, id: \.self) { value in
+                    CollectionFilterChip(title: value, isSelected: category == value) {
+                        category = (category == value ? nil : value)
+                    }
+                }
+            }
         }
     }
 
     private var articleResults: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if let error = store.error { ContentStatus(message: error) { await store.refresh() } }
-            if store.isLoading && store.posts.isEmpty {
+            if let error = store.error {
+                ContentStatus(message: error) {
+                    await store.refresh()
+                    library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
+                }
+            }
+            if store.isLoading && allVisiblePosts.isEmpty {
                 ProgressView("正在读取博客…").frame(maxWidth: .infinity).padding(40)
             } else if posts.isEmpty {
-                if !store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ContentUnavailableView.search(text: store.query)
+                if !searchTerm.isEmpty {
+                    ContentUnavailableView.search(text: searchTerm)
+                } else if let statusFilter {
+                    ContentUnavailableView(
+                        "暂无\(statusFilter.title)文章",
+                        systemImage: "doc.text",
+                        description: Text(statusFilter == .unpublished ? "点击右上角 + 可使用 Markdown 模板新建草稿，或将文章下架至此。" : "将草稿设为上架后即可出现在这里。")
+                    )
                 } else {
                     ContentUnavailableView(
                         category == nil ? "暂无博客" : "这个分类暂无博客",
                         systemImage: "doc.text",
-                        description: Text(category == nil ? "下拉刷新，查看最新文章。" : "切换分类，查看其他文章。")
+                        description: Text(category == nil ? "点击右上角 + 开始撰写第一篇 Markdown 文章。" : "切换分类，查看其他文章。")
                     )
                 }
             } else {
                 LazyVStack(spacing: 12) {
                     ForEach(posts) { post in
+                        let state = library.stateOfBlog(post.path)
                         NavigationLink(value: post) {
-                            ArticleCollectionCard(post: post)
+                            ArticleCollectionCard(post: post, state: state, reservesMenuSlot: true)
                                 .collectionZoomSource(id: post.id, namespace: articleTransition)
                         }
                         .buttonStyle(CollectionPressStyle())
                         .accessibilityIdentifier("article-\(post.id)")
+                        .overlay(alignment: .topTrailing) {
+                            articleActionMenu(for: post, state: state)
+                                .padding(.top, 10)
+                                .padding(.trailing, 10)
+                        }
+                        .contextMenu {
+                            articleMenuItems(for: post, state: state)
+                        }
                     }
                 }
             }
@@ -106,43 +283,124 @@ struct BlogScreen: View {
         .padding(.horizontal, AppPageLayout.horizontalInset)
     }
 
-    private func categoryButton(_ title: String, value: String?) -> some View {
-        CollectionFilterChip(title: title, isSelected: category == value) {
-            category = value
+    private func articleActionMenu(for post: BlogPost, state: ContentStatusFilter) -> some View {
+        Menu {
+            articleMenuItems(for: post, state: state)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 28)
+                .background(Color.primary.opacity(0.05), in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("文章操作：\(post.title)")
+        .accessibilityIdentifier("blog-actions-\(post.id)")
+    }
+
+    @ViewBuilder
+    private func articleMenuItems(for post: BlogPost, state: ContentStatusFilter) -> some View {
+        Button {
+            editingPost = post
+        } label: {
+            Label("编辑文章", systemImage: "pencil")
+        }
+
+        if state == .published {
+            Button {
+                changeState(post, to: .unpublished)
+            } label: {
+                Label("下架到未发表", systemImage: "arrow.down.doc")
+            }
+        } else {
+            Button {
+                changeState(post, to: .published)
+            } label: {
+                Label("上架发表", systemImage: "arrow.up.doc")
+            }
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deletingPost = post
+        } label: {
+            Label("移到回收站", systemImage: "trash")
+        }
+    }
+
+    private func changeState(_ post: BlogPost, to target: ContentStatusFilter) {
+        do {
+            try library.setBlogState(post, to: target)
+            Haptics.selection()
+            switch target {
+            case .published:
+                showNotice("已加入上架队列，可在首页一键推送至网站")
+            case .unpublished:
+                showNotice("已下架到「未发表」，推送后将从线上移除")
+            case .deleted:
+                showNotice("已移入回收站")
+            }
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    private func showNotice(_ text: String) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            notice = text
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                if notice == text { notice = nil }
+            }
         }
     }
 }
 
 struct ArticleCollectionCard: View {
     let post: BlogPost
+    var state: ContentStatusFilter = .published
+    var reservesMenuSlot: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 7) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 7) { metadata }
                     VStack(alignment: .leading, spacing: 4) { metadata }
                 }
-
-                Text(post.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineSpacing(2)
-
-                if !post.description.isEmpty {
-                    Text(post.description)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(2)
-                        .lineLimit(2)
+                Spacer(minLength: 4)
+                if reservesMenuSlot {
+                    Color.clear.frame(width: 30, height: 22)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if post.hasCustomCover, let coverURL = post.imageURL {
-                coverThumbnail(url: coverURL)
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(post.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineSpacing(2)
+
+                    if !post.description.isEmpty {
+                        Text(post.description)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if post.hasCustomCover, let coverURL = post.imageURL {
+                    coverThumbnail(url: coverURL)
+                }
             }
         }
         .padding(16)
@@ -156,6 +414,15 @@ struct ArticleCollectionCard: View {
 
     @ViewBuilder
     private var metadata: some View {
+        if state == .unpublished {
+            Text("未发表")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
+        }
+
         if let category = post.category, !category.isEmpty {
             Text(category)
                 .font(.caption2.weight(.semibold))
@@ -178,7 +445,7 @@ struct ArticleCollectionCard: View {
     }
 
     private func coverThumbnail(url: URL) -> some View {
-        let resolved = offlineWebsite?.imageURL(for: url) ?? url
+        let resolved = url.isFileURL ? url : (offlineWebsite?.imageURL(for: url) ?? url)
         return Group {
             if resolved.pathExtension.lowercased() == "svg" {
                 DirectorySVG(url: resolved) { Color.secondary.opacity(0.08) }

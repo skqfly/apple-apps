@@ -1,6 +1,9 @@
 import Foundation
 
-struct BlogPost: Identifiable, Hashable, Sendable {
+struct BlogPost: Identifiable, Hashable, Codable, Sendable {
+    static let defaultImageSource = "/logo.svg"
+    static let defaultImageAlt = "skqfly 标志"
+
     var id: String { path }
     let title: String
     let date: Date
@@ -9,24 +12,40 @@ struct BlogPost: Identifiable, Hashable, Sendable {
     let body: String
     let metadata: [String: String]
 
+    var slug: String {
+        URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+    }
+
+    var author: String {
+        metadata["author"].flatMap { $0.isEmpty ? nil : $0 } ?? "skqfly"
+    }
+
     var category: String? { metadata["category"] }
     var imageAlt: String? { metadata["image.alt"] }
 
-    var imageURL: URL? {
+    var rawImageSource: String? {
         guard let value = metadata["image.url"] ?? metadata["image"],
               !value.hasPrefix("{"), !value.isEmpty else { return nil }
+        return value
+    }
+
+    var imageURL: URL? {
+        guard let value = rawImageSource else { return nil }
+        if value.hasPrefix("file://"), let local = URL(string: value) {
+            return local
+        }
         return URL(string: value, relativeTo: GitHubRepository.websiteURL).map { WebsiteMedia.currentURL($0.absoluteURL) }
     }
 
     /// Distinguishes an article-specific cover illustration from the site-wide `/logo.svg` fallback.
     var hasCustomCover: Bool {
         guard let url = imageURL else { return false }
-        return url.path.lowercased() != "/logo.svg"
+        if url.isFileURL { return true }
+        return url.path.lowercased() != Self.defaultImageSource
     }
 
     var websiteURL: URL {
-        let slug = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-        return GitHubRepository.websiteURL.appending(path: "blog/\(slug)")
+        GitHubRepository.websiteURL.appending(path: "blog/\(slug)")
     }
 
     /// Estimates reading duration in minutes for mixed Chinese/English technical articles.
@@ -45,6 +64,93 @@ struct BlogPost: Identifiable, Hashable, Sendable {
             }
         }
         return max(1, Int(ceil(Double(units) / 340.0)))
+    }
+
+    static func isValidPostPath(_ path: String) -> Bool {
+        guard path.hasPrefix("src/content/posts/"),
+              !path.contains("\\"), !path.contains("%") else { return false }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 4,
+              parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              let file = parts.last,
+              !file.hasPrefix("_"), !file.hasPrefix(".") else { return false }
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        return ext == "md" || ext == "mdx"
+    }
+
+    static func sanitizeSlug(_ raw: String, fallbackDate: Date = .now) -> String {
+        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var slug = ""
+        var previousDash = false
+        for scalar in lowered.unicodeScalars {
+            if (scalar.value >= 97 && scalar.value <= 122) || (scalar.value >= 48 && scalar.value <= 57) {
+                slug.unicodeScalars.append(scalar)
+                previousDash = false
+            } else if scalar == "-" || scalar == "_" || scalar == " " {
+                if !slug.isEmpty && !previousDash {
+                    slug.append("-")
+                    previousDash = true
+                }
+            }
+        }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if slug.hasPrefix("_") { slug = String(slug.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "-")) }
+        if slug.isEmpty {
+            let suffix = String(UUID().uuidString.lowercased().prefix(6))
+            slug = "post-\(ContentDate.string(fallbackDate))-\(suffix)"
+        }
+        return String(slug.prefix(80))
+    }
+
+    static func makePath(slug: String, fallbackDate: Date = .now) -> String {
+        "src/content/posts/\(sanitizeSlug(slug, fallbackDate: fallbackDate)).md"
+    }
+
+    /// Serializes Astro-validated YAML frontmatter (`src/content.config.ts`) and Markdown body.
+    func serializedMarkdown(coverSourceOverride: String? = nil, bodyOverride: String? = nil) -> String {
+        let resolvedCategory = (category?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Notes"
+        let resolvedAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "skqfly" : author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawCover = coverSourceOverride ?? rawImageSource ?? Self.defaultImageSource
+        let resolvedCover = rawCover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultImageSource : rawCover
+        let resolvedAlt: String = {
+            if let alt = imageAlt?.trimmingCharacters(in: .whitespacesAndNewlines), !alt.isEmpty { return alt }
+            return resolvedCover == Self.defaultImageSource ? Self.defaultImageAlt : title
+        }()
+        let dateText = date == .distantPast ? ContentDate.string(.now) : ContentDate.string(date)
+        let imageJSON = "{\"url\":\(Self.yamlQuoted(resolvedCover)),\"alt\":\(Self.yamlQuoted(resolvedAlt))}"
+
+        var lines = [
+            "---",
+            "title: \(Self.yamlQuoted(title))",
+            "pubDate: \(dateText)",
+            "description: \(Self.yamlQuoted(description))",
+            "author: \(Self.yamlQuoted(resolvedAuthor))",
+            "category: \(Self.yamlQuoted(resolvedCategory))",
+            "image: \(imageJSON)"
+        ]
+        if let wordCount = metadata["wordCount"], let count = Int(wordCount) {
+            lines.append("wordCount: \(count)")
+        }
+        lines.append("---")
+        lines.append("")
+        let content = (bodyOverride ?? body).replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .newlines)
+        if !content.isEmpty {
+            lines.append(content)
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func yamlQuoted(_ value: String) -> String {
+        if let data = try? JSONEncoder().encode(value),
+           let encoded = String(data: data, encoding: .utf8) {
+            return encoded.replacingOccurrences(of: "\\/", with: "/")
+        }
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+        return "\"\(escaped)\""
     }
 
     static func parse(_ markdown: String, path: String) -> BlogPost {

@@ -2,7 +2,7 @@ import Foundation
 
 /// Pure Foundation transformation, also exercised by verify-library.swift.
 enum PublishingManifest {
-    static func apply(_ changes: [PendingChange], site: Data, photos: Data,
+    static func apply(_ changes: [PendingChange], site: Data, photos: Data, postsIndex: Data? = nil,
                       talkImages: [String: [TalkImage]] = [:], retainedImageSources: [String] = []) throws -> GitHubRepository.BatchChange {
         guard var root = try JSONSerialization.jsonObject(with: site) as? [String: Any],
               var page = root["talksPageContent"] as? [String: Any],
@@ -13,11 +13,16 @@ enum PublishingManifest {
               library.values.allSatisfy({ $0 is [String: Any] }) else {
             throw PendingChangesStore.StagingFailure.invalidPhotoData
         }
+        var postPaths: Set<String> = []
+        if let postsIndex, let decoded = try? JSONDecoder().decode([String].self, from: postsIndex) {
+            postPaths = Set(decoded.filter(BlogPost.isValidPostPath))
+        }
         var candidates: Set<String> = []
+        var postDeletions: Set<String> = []
+        var postFiles: [String: Data] = [:]
         var siteChanged = false
         var photosChanged = false
-        // Explicit key order for the photo library, so the website renders in drag
-        // order without relying on Swift Dictionary iteration order.
+        var blogsChanged = false
         var photoOrder: [String]? = nil
         for change in changes {
             switch change.kind {
@@ -25,7 +30,6 @@ enum PublishingManifest {
                 siteChanged = true
                 let previous = entries.first { $0["id"] as? String == id }
                 let imageEntries = imageEntries(id: id, images: images, reused: reused, previous: previous, retained: talkImages[id] ?? [])
-                // Replace by content ID: replay after an uncertain response never duplicates a talk.
                 let index = entries.firstIndex { $0["id"] as? String == id } ?? 0
                 entries.removeAll { $0["id"] as? String == id }
                 entries.insert(["id": id, "title": "", "date": ContentDate.string(date),
@@ -73,16 +77,46 @@ enum PublishingManifest {
                 }
                 library = ordered
                 photoOrder = keys
+            case .saveBlog(let path, _, let markdown, _):
+                guard BlogPost.isValidPostPath(path) else { continue }
+                blogsChanged = true
+                let normalized = markdown.hasSuffix("\n") ? markdown : markdown + "\n"
+                postFiles[path] = Data(normalized.utf8)
+                postDeletions.remove(path)
+                postPaths.insert(path)
+            case .unpublishBlog(let path, _):
+                guard BlogPost.isValidPostPath(path) else { continue }
+                blogsChanged = true
+                postFiles.removeValue(forKey: path)
+                postDeletions.insert(path)
+                postPaths.remove(path)
+            case .deleteBlog(let path, _, let sources):
+                guard BlogPost.isValidPostPath(path) else { continue }
+                blogsChanged = true
+                postFiles.removeValue(forKey: path)
+                postDeletions.insert(path)
+                postPaths.remove(path)
+                candidates.formUnion(sources.compactMap { PendingChange.Kind.repoDeletionPath(forSource: $0) })
             }
         }
         page["entries"] = entries
         root["talksPageContent"] = page
         let references = referencedPaths(in: root).union(referencedPaths(in: library))
             .union(retainedImageSources.compactMap { PendingChange.Kind.repoDeletionPath(forSource: $0) })
-        var files: [String: Data] = [:]
+        var files: [String: Data] = postFiles
         if siteChanged { files["src/data/site.json"] = try json(root) }
         if photosChanged { files["src/data/photo-library.json"] = try orderedJSON(library, order: photoOrder) }
-        return GitHubRepository.BatchChange(files: files, deletions: candidates.subtracting(references).sorted())
+        if blogsChanged && postsIndex != nil {
+            files["src/content/posts.json"] = postsIndexJSON(Array(postPaths).sorted())
+        }
+        let allDeletions = candidates.subtracting(references).union(postDeletions).sorted()
+        return GitHubRepository.BatchChange(files: files, deletions: allDeletions)
+    }
+
+    private static func postsIndexJSON(_ paths: [String]) -> Data {
+        guard !paths.isEmpty else { return Data("[]\n".utf8) }
+        let items = paths.map { "  " + jsonEscaped($0) }.joined(separator: ",\n")
+        return Data(("[\n" + items + "\n]\n").utf8)
     }
 
     private static func imageEntries(id: String, images: [PendingChange.Kind.TalkImageSpec], reused: [String], previous: [String: Any]?, retained: [TalkImage]) -> [[String: Any]] {

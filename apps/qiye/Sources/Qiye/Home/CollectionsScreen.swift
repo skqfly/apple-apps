@@ -12,6 +12,8 @@ struct CollectionsScreen: View {
     let library: ContentLibraryStore
     let directory: SiteDirectoryStore
     let isSignedIn: Bool
+    let avatarURL: URL?
+    var authorName: String = "skqfly"
     let open: (SiteSection) -> Void
     let showAccount: () -> Void
     let showStudio: () -> Void
@@ -22,6 +24,7 @@ struct CollectionsScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var newEntry: DirectoryKind?
+    @State private var showingBlogComposer = false
     @State private var showingComposer = false
     @State private var showingPhotoPicker = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
@@ -44,7 +47,7 @@ struct CollectionsScreen: View {
 
                 quickActionsGrid
 
-                if blog.posts.first != nil || latestTalk != nil {
+                if latestBlog != nil || latestTalk != nil {
                     latestDynamicCard
                 }
             }
@@ -59,6 +62,20 @@ struct CollectionsScreen: View {
         .toolbar { headerToolbar }
         .sheet(item: $newEntry) { kind in
             DirectoryEditor(store: directory, kind: kind)
+        }
+        .sheet(isPresented: $showingBlogComposer) {
+            BlogEditorSheet(
+                post: nil,
+                library: library,
+                existingCategories: Array(Set(library.visibleBlogs().compactMap(\.category))).sorted(),
+                defaultAuthor: authorName
+            ) { _, state in
+                presentFeedback(
+                    state == .published
+                        ? "已保存文章并加入待推送队列，可在首页一键推送。"
+                        : "已保存为未发表草稿，可在博客页「未发表」继续编辑。"
+                )
+            }
         }
         .sheet(isPresented: $showingComposer) {
             TalkEditorSheet(post: nil, library: library) {
@@ -85,6 +102,7 @@ struct CollectionsScreen: View {
             async let loadTalks: Void = talks.loadIfNeeded()
             async let loadDashboard: Void = refreshDashboardIfNeeded()
             _ = await (loadBlog, loadTalks, loadDashboard)
+            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
             library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
             if offlineWebsite == nil { await directory.refresh() }
         }
@@ -95,6 +113,7 @@ struct CollectionsScreen: View {
             async let rTalks: Void = talks.refresh()
             async let rDash: Void = dashboard.refresh()
             _ = await (rBlog, rDir, rPhotos, rTalks, rDash)
+            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
             library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
             library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
         }
@@ -116,7 +135,7 @@ struct CollectionsScreen: View {
     private var headerToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button(action: showAccount) {
-                ToolbarActionIcon("个人中心", systemImage: isSignedIn ? "person.crop.circle.fill" : "person.crop.circle")
+                ProfileAvatar(isSignedIn: isSignedIn, avatarURL: avatarURL)
             }
             .accessibilityLabel("个人中心")
             .accessibilityIdentifier("home-account-button")
@@ -134,6 +153,9 @@ struct CollectionsScreen: View {
             .accessibilityIdentifier("home-studio-button")
 
             Menu {
+                Button("写文章", systemImage: "doc.badge.plus") {
+                    showingBlogComposer = true
+                }
                 Button("写说说", systemImage: "plus.bubble") {
                     showingComposer = true
                 }
@@ -430,6 +452,15 @@ struct CollectionsScreen: View {
 
     // MARK: - Dual Latest Dynamic Card
 
+    private var latestBlog: BlogPost? {
+        let managed = library.blogs(in: .published)
+        if !managed.isEmpty { return managed.first }
+        if library.visibleBlogs().isEmpty && library.blogs(in: .deleted).isEmpty {
+            return blog.posts.first
+        }
+        return nil
+    }
+
     private var latestTalk: TalkPost? {
         library.visibleTalks()
             .filter { !$0.description.isEmpty || !$0.images.isEmpty }
@@ -439,9 +470,15 @@ struct CollectionsScreen: View {
 
     private var latestDynamicCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let latest = blog.posts.first {
+            if let latest = latestBlog {
                 NavigationLink {
-                    BlogDetailScreen(post: latest)
+                    BlogDetailScreen(
+                        post: latest,
+                        library: library,
+                        canPublish: isSignedIn,
+                        existingCategories: Array(Set(library.visibleBlogs().compactMap(\.category))).sorted(),
+                        defaultAuthor: authorName
+                    )
                 } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -476,7 +513,7 @@ struct CollectionsScreen: View {
                 .accessibilityIdentifier("home-latest-blog")
             }
 
-            if blog.posts.first != nil && latestTalk != nil {
+            if latestBlog != nil && latestTalk != nil {
                 Divider().padding(.horizontal, 15)
             }
 
@@ -554,6 +591,8 @@ struct CollectionsScreen: View {
             let sha = try await pending.commitAll(repository: repository)
             Haptics.success()
             presentFeedback("已推送到 GitHub（提交 \(String(sha.prefix(7)))），网站部署完成后即可见。")
+            await blog.refresh()
+            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
             await dashboard.refresh()
         } catch {
             Haptics.error()

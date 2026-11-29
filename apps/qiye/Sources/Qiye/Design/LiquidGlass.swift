@@ -165,11 +165,34 @@ struct ContentActionChoices<Content: View>: View {
     }
 }
 
-// MARK: - Icon Actions
+// MARK: - Optically Balanced SF Symbol Actions
 
-/// Pure native `Label` so UINavigationBar / SwiftUI Toolbar on iOS 26 & 27 sizes,
-/// refracts, and merges its own single-circle or grouped-capsule Liquid Glass platters
-/// with zero nested custom backgrounds.
+/// Normalizes SF Symbols whose intrinsic bounding boxes vary wildly (for example,
+/// tall protruding-arrow glyphs like `tray.and.arrow.up` vs compact `plus` or `xmark`)
+/// so adjacent icons inside iOS 26 / 27 Liquid Glass capsules look visually uniform.
+enum OpticalSymbolMetrics {
+    static func font(for symbol: String, baseSize: CGFloat = 16) -> Font {
+        switch symbol {
+        // Tall box + protruding arrow or wide multi-layer symbols: step down slightly
+        case "tray.and.arrow.up", "tray.and.arrow.up.fill", "tray.and.arrow.down",
+             "square.and.arrow.up", "square.and.arrow.down",
+             "photo.on.rectangle.angled", "photo.badge.plus", "doc.badge.plus",
+             "externaldrive.badge.icloud":
+            return .system(size: baseSize - 1.5, weight: .medium)
+        // Compact stroke-only geometric symbols: step up slightly with semibold stroke
+        case "plus", "xmark", "checkmark", "arrow.up.arrow.down",
+             "line.3.horizontal.decrease", "pencil":
+            return .system(size: baseSize + 0.5, weight: .semibold)
+        // Enclosed circular / square symbols: balanced medium weight at base size
+        default:
+            return .system(size: baseSize, weight: .medium)
+        }
+    }
+}
+
+/// Pure native `Label` calibrated with `OpticalSymbolMetrics` so UINavigationBar /
+/// SwiftUI Toolbar on iOS 26 & 27 renders matching glyph proportions inside single
+/// circles and dual-icon capsules.
 struct ToolbarActionIcon: View {
     let title: String
     let systemImage: String
@@ -180,8 +203,14 @@ struct ToolbarActionIcon: View {
     }
 
     var body: some View {
-        Label(title, systemImage: systemImage)
-            .labelStyle(.iconOnly)
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage)
+                .font(OpticalSymbolMetrics.font(for: systemImage, baseSize: 16))
+                .imageScale(.medium)
+        }
+        .labelStyle(.iconOnly)
     }
 }
 
@@ -198,7 +227,8 @@ struct ActionIcon: View {
     var body: some View {
         Image(systemName: systemImage)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 17, weight: .medium))
+            .font(OpticalSymbolMetrics.font(for: systemImage, baseSize: 16.5))
+            .imageScale(.medium)
             .modifier(ActionHitArea())
             .accessibilityLabel(title)
     }

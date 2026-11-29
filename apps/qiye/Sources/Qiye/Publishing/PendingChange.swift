@@ -22,11 +22,22 @@ struct PendingChange: Identifiable, Codable, Equatable, Sendable {
         case unpublishTalk(talkID: String)
         /// Remove a talk and any Qiye-uploaded images it owns.
         case deleteTalk(talkID: String, imageSources: [String])
+        /// Create or update a published blog post Markdown file and register it in `src/content/posts.json`.
+        case saveBlog(path: String, title: String, markdown: String, images: [BlogImageSpec])
+        /// Unpublish a blog post from the website while keeping its draft in Qiye's local library.
+        case unpublishBlog(path: String, title: String)
+        /// Delete a blog post from the website and remove any Qiye-uploaded post images.
+        case deleteBlog(path: String, title: String, imageSources: [String])
 
         struct TalkImageSpec: Codable, Equatable, Sendable {
             let imageName: String
             let width: Int
             let height: Int
+        }
+
+        struct BlogImageSpec: Codable, Equatable, Sendable {
+            let imageName: String
+            let publicSource: String
         }
     }
 
@@ -70,13 +81,15 @@ extension PendingChange.Kind {
         case .editTalk: return "编辑说说"
         case .unpublishTalk: return "下架说说"
         case .deleteTalk: return "删除说说"
+        case .saveBlog: return "发布博客"
+        case .unpublishBlog: return "下架博客"
+        case .deleteBlog: return "删除博客"
         }
     }
 
     /// The repository file path to delete, but only for images this app uploaded.
-    /// Shared website assets are outside the app-owned photo and talk directories.
+    /// Shared website assets are outside the app-owned photo, talk, and post directories.
     static func repoDeletionPath(forSource source: String) -> String? {
-        // Validate before URL resolution, which can otherwise hide traversal segments.
         guard !source.contains("%"), !source.contains("\\"),
               let components = URLComponents(string: source),
               components.user == nil, components.password == nil,
@@ -87,7 +100,7 @@ extension PendingChange.Kind {
                   components.port == nil else { return nil }
         }
         let path = components.path.hasPrefix("public/") ? String(components.path.dropFirst(6)) : components.path
-        guard path.hasPrefix("/photos/qiye-") || path.hasPrefix("/talks/qiye-"),
+        guard path.hasPrefix("/photos/qiye-") || path.hasPrefix("/talks/qiye-") || path.hasPrefix("/posts/qiye-"),
               path.hasSuffix(".jpg") else { return nil }
         return "public" + path
     }
@@ -102,6 +115,8 @@ extension PendingChange.Kind {
             return "photo:" + id
         case .reorderPhotos:
             return "photo-order"
+        case .saveBlog(let path, _, _, _), .unpublishBlog(let path, _), .deleteBlog(let path, _, _):
+            return "blog:" + path
         }
     }
 
@@ -109,11 +124,17 @@ extension PendingChange.Kind {
         switch self {
         case .addPhoto(_, _, let name, _, _, _): return name.isEmpty ? [] : [name]
         case .addTalk(_, _, _, let images, _), .editTalk(_, _, _, _, let images): return images.map(\.imageName)
+        case .saveBlog(_, _, _, let images): return images.map(\.imageName)
         default: return []
         }
     }
 
     static func talkSource(talkID: String, image: TalkImageSpec) -> String {
         "/talks/\(talkID)/\(image.imageName)"
+    }
+
+    static func blogImageSource(slug: String, imageName: String) -> String {
+        let safeSlug = BlogPost.sanitizeSlug(slug)
+        return "/posts/qiye-\(safeSlug)/\(imageName)"
     }
 }

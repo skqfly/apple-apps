@@ -423,15 +423,19 @@ struct HomeScreen: View {
             return text.isEmpty ? "图片说说" : String(text.prefix(100))
         case .unpublishTalk(let id), .deleteTalk(let id, _):
             return id
+        case .saveBlog(let path, let title, _, _),
+             .unpublishBlog(let path, let title),
+             .deleteBlog(let path, let title, _):
+            return title.isEmpty ? path : title
         }
     }
 
     private func changeSymbol(_ change: PendingChange) -> String {
         switch change.kind {
         case .addPhoto, .addTalk: return "plus.circle.fill"
-        case .editTalk: return "pencil.circle.fill"
-        case .unpublishPhoto, .unpublishTalk: return "arrow.down.circle.fill"
-        case .deletePhoto, .deleteTalk: return "trash.fill"
+        case .editTalk, .saveBlog: return "pencil.circle.fill"
+        case .unpublishPhoto, .unpublishTalk, .unpublishBlog: return "arrow.down.circle.fill"
+        case .deletePhoto, .deleteTalk, .deleteBlog: return "trash.fill"
         case .reorderPhotos: return "arrow.up.arrow.down.circle.fill"
         }
     }

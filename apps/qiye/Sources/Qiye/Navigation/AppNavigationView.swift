@@ -43,7 +43,9 @@ struct AppNavigationView: View {
         _directory = State(initialValue: directory)
         _offlineWebsite = State(initialValue: offlineWebsite)
         _pending = State(initialValue: pending)
-        _library = State(initialValue: ContentLibraryStore(pending: pending))
+        let contentLibrary = ContentLibraryStore(pending: pending)
+        contentLibrary.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+        _library = State(initialValue: contentLibrary)
     }
     @Environment(\.scenePhase) private var scenePhase
     @State private var account = AccountStore()
@@ -88,6 +90,7 @@ struct AppNavigationView: View {
             .presentationCornerRadius(30)
         }
         .task {
+            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
             library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
             library.syncTalks(talks.posts, authoritative: false)
             await account.restore()
@@ -119,9 +122,10 @@ struct AppNavigationView: View {
                   snapshot.directory != offlineWebsite?.directory else { return }
             offlineWebsite = snapshot
             photos.useOfflineSnapshot(snapshot, authoritative: true)
-            blog.useOfflineSnapshot(snapshot)
+            blog.useOfflineSnapshot(snapshot, authoritative: true)
             talks.useOfflineSnapshot(snapshot, authoritative: true)
             directory.useOfflineSnapshot(snapshot)
+            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
             library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
             library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
         } catch is CancellationError { }
@@ -167,6 +171,8 @@ struct AppNavigationView: View {
                         library: library,
                         directory: directory,
                         isSignedIn: account.isSignedIn,
+                        avatarURL: account.avatarURL,
+                        authorName: account.name,
                         open: { target in selectedSection = target },
                         showAccount: { showingAccount = true },
                         showStudio: { showingStudio = true }
@@ -174,7 +180,13 @@ struct AppNavigationView: View {
                 case .photos:
                     PhotosScreen(store: photos, repository: repository, pending: pending, library: library, canPublish: account.isSignedIn)
                 case .blog:
-                    BlogScreen(store: blog)
+                    BlogScreen(
+                        store: blog,
+                        pending: pending,
+                        library: library,
+                        canPublish: account.isSignedIn,
+                        defaultAuthor: account.name
+                    )
                 case .talks:
                     TalksScreen(store: talks, pending: pending, photos: photos, library: library, canPublish: account.isSignedIn, authorName: account.name, avatarURL: account.avatarURL)
                 }

@@ -304,19 +304,50 @@ extension GitHubRepository {
                let existing: GitTree = try? await decode(path: "\(repositoryPath)/git/trees/\(parent.tree.sha)?recursive=1"),
                !existing.truncated {
                 let paths = Set(existing.tree.filter { $0.type == "blob" }.map(\.path))
+                let deletedPosts = Set(batch.deletions.filter(BlogPost.isValidPostPath))
+                for postPath in deletedPosts where paths.contains(postPath) && shas[postPath] == nil {
+                    treeEntries.append(["path": postPath, "mode": "100644", "type": "blob", "sha": NSNull()])
+                }
                 var blogContents: [String]? = []
                 for file in existing.tree where file.type == "blob" && file.path.hasPrefix("src/content/posts/") &&
+                    !deletedPosts.contains(file.path) &&
                     ["md", "mdx"].contains(URL(fileURLWithPath: file.path).pathExtension.lowercased()) {
+                    if let updatedData = batch.files[file.path], let updatedText = String(data: updatedData, encoding: .utf8) {
+                        blogContents?.append(updatedText)
+                        continue
+                    }
                     guard let data = try? await blob(sha: file.sha), let text = String(data: data, encoding: .utf8) else {
                         blogContents = nil
                         break
                     }
                     blogContents?.append(text)
                 }
+                for (filePath, fileData) in batch.files where BlogPost.isValidPostPath(filePath) && !paths.contains(filePath) {
+                    if let text = String(data: fileData, encoding: .utf8) {
+                        blogContents?.append(text)
+                    }
+                }
                 // Incomplete trees or unreadable posts retain images without blocking publication.
                 for path in Self.unreferencedImageDeletions(batch.deletions, blogContents: blogContents)
                     where paths.contains(path) && shas[path] == nil {
                     treeEntries.append(["path": path, "mode": "100644", "type": "blob", "sha": NSNull()])
+                }
+            }
+            // If posts.json was not present on older repos yet, build it from the tree when saving/deleting posts.
+            if batch.files.keys.contains(where: BlogPost.isValidPostPath) || batch.deletions.contains(where: BlogPost.isValidPostPath) {
+                if batch.files["src/content/posts.json"] == nil,
+                   let existing: GitTree = try? await decode(path: "\(repositoryPath)/git/trees/\(parent.tree.sha)?recursive=1"),
+                   !existing.truncated {
+                    var activePosts = Set(existing.tree.filter { $0.type == "blob" && BlogPost.isValidPostPath($0.path) }.map(\.path))
+                    for deleted in batch.deletions where BlogPost.isValidPostPath(deleted) { activePosts.remove(deleted) }
+                    for added in batch.files.keys where BlogPost.isValidPostPath(added) { activePosts.insert(added) }
+                    let sortedPosts = Array(activePosts).sorted()
+                    let indexData = try JSONSerialization.data(withJSONObject: sortedPosts, options: [.prettyPrinted, .withoutEscapingSlashes])
+                    var formatted = indexData
+                    formatted.append(0x0A)
+                    let idxObj: GitObject = try await decode(path: "\(repositoryPath)/git/blobs", method: "POST",
+                        body: ["content": formatted.base64EncodedString(), "encoding": "base64"])
+                    treeEntries.append(["path": "src/content/posts.json", "mode": "100644", "type": "blob", "sha": idxObj.sha])
                 }
             }
             let tree: GitObject = try await decode(path: "\(repositoryPath)/git/trees", method: "POST",
@@ -358,7 +389,7 @@ extension GitHubRepository {
             return unescaped.removingPercentEncoding ?? unescaped
         }
         return Set(candidates).sorted().filter { path in
-            guard path.hasPrefix("public/photos/qiye-") || path.hasPrefix("public/talks/qiye-"),
+            guard path.hasPrefix("public/photos/qiye-") || path.hasPrefix("public/talks/qiye-") || path.hasPrefix("public/posts/qiye-"),
                   path.hasSuffix(".jpg"), !path.contains("%"), !path.contains("\\"),
                   path.split(separator: "/").allSatisfy({ $0 != "." && $0 != ".." }) else { return false }
             let source = String(path.dropFirst(6))

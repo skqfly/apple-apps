@@ -6,6 +6,7 @@ final class BlogStore {
     private(set) var posts: [BlogPost] = []
     private(set) var isLoading = false
     private(set) var error: String?
+    private(set) var hasRemoteSnapshot = false
     var query = ""
     private let repository: GitHubRepository
     @ObservationIgnored private var hasLoaded = false
@@ -49,10 +50,11 @@ final class BlogStore {
         await refresh()
     }
 
-    func useOfflineSnapshot(_ snapshot: OfflineWebsite) {
+    func useOfflineSnapshot(_ snapshot: OfflineWebsite, authoritative: Bool = false) {
         guard let saved = try? snapshot.blogPosts() else { return }
         snapshotRevision += 1
         posts = saved
+        if authoritative { hasRemoteSnapshot = true }
         error = nil
         hasLoaded = true
     }
@@ -66,6 +68,7 @@ final class BlogStore {
             let fetched = try await repository.fetchBlogPosts()
             guard revision == snapshotRevision else { return }
             posts = fetched
+            hasRemoteSnapshot = true
             error = nil
             hasLoaded = true
         } catch is CancellationError { }

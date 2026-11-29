@@ -19,6 +19,24 @@ final class AccountStore {
     @ObservationIgnored private var explicitlySignedOut = false
     @ObservationIgnored private var accessToken: String?
     @ObservationIgnored private var accessTokenExpiresAt: Date?
+    @ObservationIgnored private static let cachedNameKey = "cachedGitHubAccountName"
+    @ObservationIgnored private static let cachedAvatarKey = "cachedGitHubAccountAvatarURL"
+
+    init() {
+        if let credential = try? keychain.readCredential(), !credential.needsRefresh {
+            accessToken = credential.accessToken
+            accessTokenExpiresAt = credential.expiresAt
+            isSignedIn = true
+            let defaults = UserDefaults.standard
+            if let savedName = defaults.string(forKey: Self.cachedNameKey), !savedName.isEmpty {
+                name = savedName
+            }
+            if let savedAvatar = defaults.string(forKey: Self.cachedAvatarKey),
+               let url = URL(string: savedAvatar) {
+                avatarURL = url
+            }
+        }
+    }
 
     var clientID: String {
         (Bundle.main.object(forInfoDictionaryKey: "GitHubOAuthClientID") as? String ?? "")
@@ -72,6 +90,8 @@ final class AccountStore {
                 isSignedIn = false
                 name = ""
                 avatarURL = nil
+                UserDefaults.standard.removeObject(forKey: Self.cachedNameKey)
+                UserDefaults.standard.removeObject(forKey: Self.cachedAvatarKey)
                 credentialRevision += 1
             }
         }
@@ -164,6 +184,8 @@ final class AccountStore {
         name = ""
         avatarURL = nil
         error = nil
+        UserDefaults.standard.removeObject(forKey: Self.cachedNameKey)
+        UserDefaults.standard.removeObject(forKey: Self.cachedAvatarKey)
         credentialRevision += 1
         didAttemptRestore = true
         do { try keychain.delete() }
@@ -172,13 +194,16 @@ final class AccountStore {
 
     private func accept(_ account: GitHubAccount, credential: GitHubCredential) {
         explicitlySignedOut = false
-        name = account.name.flatMap { $0.isEmpty ? nil : $0 } ?? account.login
+        let resolvedName = account.name.flatMap { $0.isEmpty ? nil : $0 } ?? account.login
+        name = resolvedName
         avatarURL = account.avatarURL
         accessToken = credential.accessToken
         accessTokenExpiresAt = credential.expiresAt
         isSignedIn = true
         didAttemptRestore = true
         error = nil
+        UserDefaults.standard.set(resolvedName, forKey: Self.cachedNameKey)
+        UserDefaults.standard.set(account.avatarURL?.absoluteString, forKey: Self.cachedAvatarKey)
         credentialRevision += 1
     }
 

@@ -7,6 +7,7 @@ struct TrashScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter: TrashFilter = .all
     @State private var confirmsPurgeAll = false
+    @State private var blogToPurge: BlogPost?
     @State private var photoToPurge: WebsitePhoto?
     @State private var talkToPurge: TalkPost?
     @State private var viewingPhoto: PhotoSelection?
@@ -14,9 +15,14 @@ struct TrashScreen: View {
 
     enum TrashFilter: String, CaseIterable, Identifiable {
         case all = "全部"
+        case blogs = "文章"
         case photos = "照片"
         case talks = "说说"
         var id: String { rawValue }
+    }
+
+    private var deletedBlogs: [BlogPost] {
+        library.blogs(in: .deleted)
     }
 
     private var deletedPhotos: [WebsitePhoto] {
@@ -28,15 +34,19 @@ struct TrashScreen: View {
     }
 
     private var totalCount: Int {
-        deletedPhotos.count + deletedTalks.count
+        deletedBlogs.count + deletedPhotos.count + deletedTalks.count
+    }
+
+    private var filteredBlogs: [BlogPost] {
+        (filter == .all || filter == .blogs) ? deletedBlogs : []
     }
 
     private var filteredPhotos: [WebsitePhoto] {
-        filter == .talks ? [] : deletedPhotos
+        (filter == .all || filter == .photos) ? deletedPhotos : []
     }
 
     private var filteredTalks: [TalkPost] {
-        filter == .photos ? [] : deletedTalks
+        (filter == .all || filter == .talks) ? deletedTalks : []
     }
 
     private var columns: [GridItem] {
@@ -57,7 +67,6 @@ struct TrashScreen: View {
                         .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                 }
 
-                // Filter Pill Bar
                 filterBar
 
                 if totalCount == 0 {
@@ -91,6 +100,16 @@ struct TrashScreen: View {
             Button("取消", role: .cancel) { }
         } message: {
             Text("将彻底删除回收站里的 \(totalCount) 项内容，此操作无法撤销。")
+        }
+        .confirmationDialog("彻底删除这篇文章？", isPresented: Binding(get: { blogToPurge != nil }, set: { if !$0 { blogToPurge = nil } }), titleVisibility: .visible) {
+            Button("彻底删除", role: .destructive) {
+                if let blog = blogToPurge {
+                    purge(blog: blog)
+                }
+                blogToPurge = nil
+            }
+        } message: {
+            Text("文章草稿及其本地图片将永久抹除，无法再恢复。")
         }
         .confirmationDialog("彻底删除这张照片？", isPresented: Binding(get: { photoToPurge != nil }, set: { if !$0 { photoToPurge = nil } }), titleVisibility: .visible) {
             Button("彻底删除", role: .destructive) {
@@ -146,6 +165,7 @@ struct TrashScreen: View {
     private func count(for item: TrashFilter) -> Int {
         switch item {
         case .all: return totalCount
+        case .blogs: return deletedBlogs.count
         case .photos: return deletedPhotos.count
         case .talks: return deletedTalks.count
         }
@@ -164,7 +184,7 @@ struct TrashScreen: View {
                 .font(.headline)
                 .foregroundStyle(.primary)
 
-            Text("在照片墙或说说流中移到回收站的内容，会安全保留在这里，随时可以找回或清空。")
+            Text("在博客、照片墙或说说流中移到回收站的内容，会安全保留在这里，随时可以找回或清空。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -178,6 +198,24 @@ struct TrashScreen: View {
 
     @ViewBuilder
     private var contentSections: some View {
+        if !filteredBlogs.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("已删除文章 (\(filteredBlogs.count))", systemImage: "doc.text")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+
+                LazyVStack(spacing: 12) {
+                    ForEach(filteredBlogs) { blog in
+                        blogCard(blog)
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+
         if !filteredPhotos.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -213,6 +251,69 @@ struct TrashScreen: View {
             }
             .padding(.top, 8)
         }
+    }
+
+    // MARK: - Blog Card
+
+    private func blogCard(_ blog: BlogPost) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    if let category = blog.category, !category.isEmpty {
+                        Text(category)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.appAccent.opacity(colorScheme == .dark ? 0.20 : 0.10), in: Capsule())
+                    }
+                    if blog.date != .distantPast {
+                        Text(blog.date, format: .dateTime.year().month().day())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Text(blog.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                if !blog.description.isEmpty {
+                    Text(blog.description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: ButtonMetrics.floatingSpacing) {
+                Button {
+                    Haptics.selection()
+                    restore(blog: blog)
+                } label: {
+                    ActionIcon("恢复", systemImage: "arrow.uturn.backward")
+                        .foregroundStyle(Color.appAccent)
+                        .liquidGlassCircle()
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    Haptics.light()
+                    blogToPurge = blog
+                } label: {
+                    ActionIcon("彻底删除", systemImage: "trash")
+                        .foregroundStyle(.red)
+                        .liquidGlassCircle()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .liquidGlassCard(cornerRadius: 16)
+        .opacity(0.88)
     }
 
     // MARK: - Photo Cell
@@ -339,6 +440,15 @@ struct TrashScreen: View {
 
     // MARK: - Actions
 
+    private func restore(blog: BlogPost) {
+        do {
+            try library.restoreBlog(blog)
+            showNotice("文章已恢复到「未发表」，可在博客页继续编辑或上架")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
     private func restore(photo: WebsitePhoto) {
         do {
             try library.restorePhoto(photo)
@@ -352,6 +462,15 @@ struct TrashScreen: View {
         do {
             try library.restoreTalk(talk)
             showNotice("说说已恢复到「未发表」")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    private func purge(blog: BlogPost) {
+        do {
+            try library.purgeBlog(blog)
+            showNotice("文章已彻底删除")
         } catch {
             showNotice(error.localizedDescription)
         }
@@ -377,6 +496,7 @@ struct TrashScreen: View {
 
     private func purgeAll() {
         let count = totalCount
+        for b in deletedBlogs { try? library.purgeBlog(b) }
         for p in deletedPhotos { try? library.purgePhoto(p) }
         for t in deletedTalks { try? library.purgeTalk(t) }
         Haptics.success()

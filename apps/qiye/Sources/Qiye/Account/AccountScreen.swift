@@ -15,7 +15,7 @@ struct AccountScreen: View {
     #endif
 
     private var deletedCount: Int {
-        library.photos(in: .deleted).count + library.talks(in: .deleted).count
+        library.blogs(in: .deleted).count + library.photos(in: .deleted).count + library.talks(in: .deleted).count
     }
 
     var body: some View {
@@ -31,7 +31,7 @@ struct AccountScreen: View {
                             Label {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("登录 GitHub").font(.headline)
-                                    Text("连接网站仓库，发布说说和照片")
+                                    Text("连接网站仓库，管理博客、说说与照片")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             } icon: {

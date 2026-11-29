@@ -262,7 +262,76 @@ private func encoded(_ object: Any) throws -> Data {
         let orderReplay = try PublishingManifest.apply([orderOperation], site: emptySite, photos: orderedBatch.files["src/data/photo-library.json"]!)
         try check(orderReplay.files == orderedBatch.files, "photo order changed when retried")
 
-        print("PASS: persisted states, restore, cancel, merge/order, pure-image drafts, disk failure, corrupt-load image protection, snapshot authority, legacy queue, durable uncertain retry, idempotent manifest, absolute/archive/blog shared-image protection, complete reused metadata, public preview URLs, drag photo order")
+        // Blog full lifecycle: create draft, attach local image, publish, unpublish, trash, restore, undo, purge.
+        let blogBase = base.appendingPathComponent("blog-lifecycle")
+        let blogPending = PendingChangesStore(directory: blogBase)
+        let blogLibrary = ContentLibraryStore(pending: blogPending)
+        let remotePost = BlogPost.parse("""
+        ---
+        title: "Remote Post"
+        pubDate: 2026-10-01
+        description: "Online post"
+        author: "skqfly"
+        category: "Linux"
+        image: {"url":"/logo.svg","alt":"logo"}
+        ---
+        Existing content
+        """, path: "src/content/posts/remote-post.md")
+        blogLibrary.syncBlogs([remotePost], authoritative: true)
+        try check(blogLibrary.blogs(in: .published).map(\.path) == [remotePost.path], "remote blog did not sync")
+
+        let attachmentURL = try blogLibrary.storeBlogAttachment(jpeg: Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        let draftBlog = try blogLibrary.saveBlog(
+            title: "Finite Element Notes",
+            slug: "fem-notes",
+            date: date,
+            category: "Math",
+            author: "skqfly",
+            description: "Error estimate",
+            body: "See ![plot](\(attachmentURL.absoluteString))",
+            coverSource: attachmentURL.absoluteString,
+            coverAlt: "Convergence",
+            editing: nil,
+            targetState: .unpublished
+        )
+        try check(blogLibrary.stateOfBlog(draftBlog.path) == .unpublished && blogPending.count == 0,
+                  "saving unpublished blog draft unexpectedly staged a remote change")
+
+        try blogLibrary.setBlogState(draftBlog, to: .published)
+        try check(blogLibrary.stateOfBlog(draftBlog.path) == .published && blogPending.count == 1,
+                  "publishing blog draft did not stage saveBlog")
+        let initialPostsIndex = try JSONEncoder().encode([remotePost.path])
+        let blogPublishBatch = try PublishingManifest.apply(blogPending.changes, site: emptySite, photos: emptyPhotos, postsIndex: initialPostsIndex)
+        let writtenMarkdown = String(decoding: blogPublishBatch.files[draftBlog.path] ?? Data(), as: UTF8.self)
+        try check(writtenMarkdown.contains("/posts/qiye-fem-notes/") && !writtenMarkdown.contains("file://"),
+                  "published blog markdown leaked local file:// URL")
+        let updatedIndex = try JSONDecoder().decode([String].self, from: blogPublishBatch.files["src/content/posts.json"]!)
+        try check(updatedIndex == ["src/content/posts/fem-notes.md", "src/content/posts/remote-post.md"],
+                  "posts.json was not sorted and updated with published blog")
+
+        // Undo publish returns new draft to unpublished
+        blogPending.remove(blogPending.changes.last!)
+        try check(blogLibrary.stateOfBlog(draftBlog.path) == .unpublished && blogPending.count == 0,
+                  "undoing new blog publish did not return it to unpublished")
+
+        // Unpublish remote post stages unpublishBlog and removes from posts.json + adds post deletion
+        try blogLibrary.setBlogState(remotePost, to: .unpublished)
+        let unpublishBatch = try PublishingManifest.apply(blogPending.changes, site: emptySite, photos: emptyPhotos, postsIndex: initialPostsIndex)
+        let afterUnpublishIndex = try JSONDecoder().decode([String].self, from: unpublishBatch.files["src/content/posts.json"]!)
+        try check(afterUnpublishIndex.isEmpty && unpublishBatch.deletions.contains(remotePost.path),
+                  "unpublishing remote blog did not remove post from posts.json and deletions")
+
+        // Delete, restore, and permanent purge
+        try blogLibrary.setBlogState(draftBlog, to: .deleted)
+        try check(blogLibrary.blogs(in: .deleted).map(\.path) == [draftBlog.path], "deleted blog missing from trash")
+        try blogLibrary.restoreBlog(draftBlog)
+        try check(blogLibrary.stateOfBlog(draftBlog.path) == .unpublished, "restored blog did not return to unpublished")
+        try blogLibrary.setBlogState(draftBlog, to: .deleted)
+        try blogLibrary.purgeBlog(draftBlog)
+        try check(blogLibrary.blogs(in: .deleted).isEmpty && blogLibrary.visibleBlogs().allSatisfy { $0.path != draftBlog.path },
+                  "purged blog remained in library")
+
+        print("PASS: persisted states, restore, cancel, merge/order, pure-image drafts, disk failure, corrupt-load image protection, snapshot authority, legacy queue, durable uncertain retry, idempotent manifest, absolute/archive/blog shared-image protection, complete reused metadata, public preview URLs, drag photo order, blog lifecycle")
     }
 }
 #endif

@@ -35,18 +35,53 @@ struct LibraryPhotoRecord: Codable, Sendable {
     var remoteOrder: Int? = nil
 }
 
+struct LibraryBlogRecord: Codable, Sendable {
+    var post: BlogPost
+    var state: ContentStatusFilter
+    var remote: BlogPost?
+    var publishedSources: [String]? = nil
+    var purged = false
+}
+
 struct PublishingDocument: Codable {
     var version = 1
     var changes: [PendingChange] = []
     var talks: [String: LibraryTalkRecord] = [:]
     var photos: [String: LibraryPhotoRecord] = [:]
+    var blogs: [String: LibraryBlogRecord] = [:]
     var talkUndo: [String: LibraryTalkRecord] = [:]
     var photoUndo: [String: LibraryPhotoRecord] = [:]
+    var blogUndo: [String: LibraryBlogRecord] = [:]
     var purgedTalkIDs: Set<String> = []
     var purgedPhotoIDs: Set<String> = []
+    var purgedBlogPaths: Set<String> = []
     // Written before a network attempt. After a crash/reply loss these operations
     // must be retried, not silently cancelled as though they never reached GitHub.
     var unresolvedIDs: Set<UUID> = []
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case version, changes, talks, photos, blogs
+        case talkUndo, photoUndo, blogUndo
+        case purgedTalkIDs, purgedPhotoIDs, purgedBlogPaths, unresolvedIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        changes = try c.decodeIfPresent([PendingChange].self, forKey: .changes) ?? []
+        talks = try c.decodeIfPresent([String: LibraryTalkRecord].self, forKey: .talks) ?? [:]
+        photos = try c.decodeIfPresent([String: LibraryPhotoRecord].self, forKey: .photos) ?? [:]
+        blogs = try c.decodeIfPresent([String: LibraryBlogRecord].self, forKey: .blogs) ?? [:]
+        talkUndo = try c.decodeIfPresent([String: LibraryTalkRecord].self, forKey: .talkUndo) ?? [:]
+        photoUndo = try c.decodeIfPresent([String: LibraryPhotoRecord].self, forKey: .photoUndo) ?? [:]
+        blogUndo = try c.decodeIfPresent([String: LibraryBlogRecord].self, forKey: .blogUndo) ?? [:]
+        purgedTalkIDs = try c.decodeIfPresent(Set<String>.self, forKey: .purgedTalkIDs) ?? []
+        purgedPhotoIDs = try c.decodeIfPresent(Set<String>.self, forKey: .purgedPhotoIDs) ?? []
+        purgedBlogPaths = try c.decodeIfPresent(Set<String>.self, forKey: .purgedBlogPaths) ?? []
+        unresolvedIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .unresolvedIDs) ?? []
+    }
 }
 
 @Observable @MainActor
@@ -56,6 +91,182 @@ final class ContentLibraryStore {
     var error: String? { pending.error }
 
     init(pending: PendingChangesStore) { self.pending = pending }
+
+    // MARK: - Blogs
+
+    func syncBlogs(_ posts: [BlogPost], authoritative: Bool = true) {
+        do {
+            try pending.transaction { document in
+                for post in posts where BlogPost.isValidPostPath(post.path) && !document.purgedBlogPaths.contains(post.path) {
+                    if var record = document.blogs[post.path] {
+                        guard authoritative else { continue }
+                        guard !record.purged, record.state == .published,
+                              !document.hasChanges(for: "blog:" + post.path) else { continue }
+                        record.remote = post
+                        if let cover = post.rawImageSource {
+                            record.publishedSources = Array(Set((record.publishedSources ?? []) + [cover]))
+                        }
+                        if record.state == .published { record.post = post }
+                        document.blogs[post.path] = record
+                    } else {
+                        let initialSources = post.rawImageSource.map { [$0] } ?? []
+                        document.blogs[post.path] = .init(
+                            post: post,
+                            state: .published,
+                            remote: post,
+                            publishedSources: initialSources
+                        )
+                    }
+                }
+            }
+        } catch { pending.report(error) }
+    }
+
+    func blogs(in state: ContentStatusFilter) -> [BlogPost] {
+        _ = revision
+        return pending.document.blogs.values
+            .filter { !$0.purged && $0.state == state }
+            .map(\.post)
+            .sorted { $0.date == $1.date ? $0.path < $1.path : $0.date > $1.date }
+    }
+
+    func visibleBlogs() -> [BlogPost] {
+        _ = revision
+        return pending.document.blogs.values
+            .filter { !$0.purged && $0.state != .deleted }
+            .map(\.post)
+            .sorted { $0.date == $1.date ? $0.path < $1.path : $0.date > $1.date }
+    }
+
+    func stateOfBlog(_ path: String) -> ContentStatusFilter {
+        _ = revision
+        return pending.document.blogs[path]?.state ?? .published
+    }
+
+    func setBlogState(_ post: BlogPost, to state: ContentStatusFilter) throws {
+        try pending.transaction { document in
+            var record = document.blogs[post.path] ?? .init(post: post, state: .published, remote: post)
+            guard !record.purged else { throw PendingChangesStore.StagingFailure.purgedContent }
+            document.rememberBlogUndo(record)
+            record.state = state
+            document.blogs[post.path] = record
+            try pending.reconcileBlog(post.path, in: &document)
+        }
+        pending.collectUnusedImages()
+    }
+
+    func restoreBlog(_ post: BlogPost) throws {
+        try setBlogState(post, to: .unpublished)
+    }
+
+    func purgeBlog(_ post: BlogPost) throws {
+        try pending.transaction { document in
+            guard var record = document.blogs[post.path], record.state == .deleted else {
+                throw PendingChangesStore.StagingFailure.mustDeleteFirst
+            }
+            document.rememberBlogUndo(record)
+            record.purged = true
+            document.blogs[post.path] = record
+            try pending.reconcileBlog(post.path, in: &document)
+        }
+        pending.collectUnusedImages()
+    }
+
+    /// Stores a JPEG asset in Qiye's local staging directory and returns its local `file://` URL,
+    /// which is automatically rewritten to `/posts/qiye-<slug>/<name>` upon publishing.
+    func storeBlogAttachment(jpeg: Data) throws -> URL {
+        guard !jpeg.isEmpty else { throw PendingChangesStore.StagingFailure.missingImage }
+        let name = "\(UUID().uuidString.lowercased()).jpg"
+        try pending.store(image: jpeg, named: name)
+        return pending.imageURL(named: name)
+    }
+
+    @discardableResult
+    func saveBlog(
+        title: String,
+        slug: String,
+        date: Date,
+        category: String,
+        author: String,
+        description: String,
+        body: String,
+        coverSource: String?,
+        coverAlt: String?,
+        editing: BlogPost?,
+        targetState: ContentStatusFilter
+    ) throws -> BlogPost {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            throw GitHubError.invalidContent("请填写文章标题。")
+        }
+        let path: String
+        if let editing {
+            path = editing.path
+        } else {
+            let candidatePath = BlogPost.makePath(slug: slug.isEmpty ? trimmedTitle : slug, fallbackDate: date)
+            if let existing = pending.document.blogs[candidatePath], !existing.purged {
+                throw GitHubError.invalidContent("已存在同名路径文章（\(existing.post.slug)），请换一个路径标识。")
+            }
+            path = candidatePath
+        }
+        guard BlogPost.isValidPostPath(path) else {
+            throw GitHubError.invalidContent("文章路径标识无效，请使用英文字母、数字或连字符。")
+        }
+
+        let resolvedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Notes" : category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "skqfly" : author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedCover = (coverSource?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? BlogPost.defaultImageSource
+        let resolvedAlt = (coverAlt?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (resolvedCover == BlogPost.defaultImageSource ? BlogPost.defaultImageAlt : trimmedTitle)
+
+        var meta = editing?.metadata ?? [:]
+        meta["title"] = trimmedTitle
+        meta["pubDate"] = ContentDate.string(date)
+        meta["description"] = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        meta["author"] = resolvedAuthor
+        meta["category"] = resolvedCategory
+        meta["image.url"] = resolvedCover
+        meta["image.alt"] = resolvedAlt
+        meta.removeValue(forKey: "image")
+        meta.removeValue(forKey: "draft")
+        meta.removeValue(forKey: "published")
+
+        let updatedPost = BlogPost(
+            title: trimmedTitle,
+            date: date,
+            description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+            path: path,
+            body: body.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .newlines),
+            metadata: meta
+        )
+
+        do {
+            try pending.transaction { document in
+                let original = document.blogs[path] ?? editing.map { LibraryBlogRecord(post: $0, state: .published, remote: $0) }
+                if let original {
+                    guard !original.purged else { throw PendingChangesStore.StagingFailure.purgedContent }
+                    document.rememberBlogUndo(original)
+                }
+                document.purgedBlogPaths.remove(path)
+                document.blogs[path] = .init(
+                    post: updatedPost,
+                    state: targetState,
+                    remote: original?.remote,
+                    publishedSources: original?.publishedSources
+                )
+                try pending.reconcileBlog(path, in: &document)
+            }
+            return updatedPost
+        } catch {
+            pending.collectUnusedImages()
+            throw error
+        }
+    }
+
+    // MARK: - Talks & Photos
 
     func syncTalks(_ posts: [TalkPost], authoritative: Bool = true) {
         do {
@@ -82,8 +293,6 @@ final class ContentLibraryStore {
     func syncPhotos(_ photos: [WebsitePhoto], authoritative: Bool = true) {
         do {
             try pending.transaction { document in
-                // A pending drag must not be flattened by a background refresh: keep the
-                // local order, update the remote bookkeeping, and append genuinely new photos.
                 let hasPendingOrder = document.hasChanges(for: "photo-order")
                 for (offset, photo) in photos.enumerated() where !document.purgedPhotoIDs.contains(photo.id) {
                     if var record = document.photos[photo.id] {
@@ -97,8 +306,6 @@ final class ContentLibraryStore {
                         if record.state == .published { record.photo = photo }
                         document.photos[photo.id] = record
                     } else {
-                        // Brand-new photos arrive in website order. While a local reorder is
-                        // staged they append after the current end instead of clobbering it.
                         let localOrder = hasPendingOrder
                             ? (document.photos.values.filter { $0.state == .published }.compactMap(\.order).max() ?? -1) + 1
                             : offset
@@ -138,9 +345,6 @@ final class ContentLibraryStore {
         }.map(\.photo)
     }
 
-    /// Returns a local file URL for a photo if its Qiye-uploaded image is still on
-    /// disk. Published photos keep a local copy so they render even when GitHub is
-    /// unreachable, and unpublished photos always live locally.
     func localPreviewURL(for id: String) -> URL? {
         guard let record = pending.document.photos[id], !record.purged else { return nil }
         let name: String
@@ -156,8 +360,8 @@ final class ContentLibraryStore {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Reorder one state locally and, for published photos, stage the website order.
-    func movePhoto(_ id: String, before destinationID: String?) throws {        try pending.transaction { document in
+    func movePhoto(_ id: String, before destinationID: String?) throws {
+        try pending.transaction { document in
             guard let moving = document.photos[id], !moving.purged else { throw PendingChangesStore.StagingFailure.purgedContent }
             var records = document.photos.values.filter { !$0.purged && $0.state == moving.state }.sorted {
                 if $0.order != $1.order { return ($0.order ?? Int.max) < ($1.order ?? Int.max) }
@@ -211,7 +415,6 @@ final class ContentLibraryStore {
     func restoreTalk(_ post: TalkPost) throws { try setTalkState(post, to: .unpublished) }
     func restorePhoto(_ photo: WebsitePhoto) throws { try setPhotoState(photo, to: .unpublished) }
 
-    // UI calls these only after its separate destructive confirmation.
     func purgeTalk(_ post: TalkPost) throws {
         try pending.transaction { document in
             guard var record = document.talks[post.id], record.state == .deleted else {
@@ -283,12 +486,10 @@ final class ContentLibraryStore {
         let width = prepared.width
         let height = prepared.height
         #else
-        // Foundation verification supplies already prepared JPEG bytes.
         let data = try Data(contentsOf: url)
         let width = draft.width
         let height = draft.height
         #endif
-        // Recheck after the await: two import tasks for the same draft are idempotent.
         if pending.document.photos[id] != nil || pending.document.purgedPhotoIDs.contains(id) { return }
         let name = "\(id)-\(UUID().uuidString.lowercased()).jpg"
         try pending.store(image: data, named: name)
@@ -319,5 +520,10 @@ extension PublishingDocument {
     mutating func rememberPhotoUndo(_ record: LibraryPhotoRecord) {
         let key = "photo:" + record.photo.id
         if !hasChanges(for: key) { photoUndo[record.photo.id] = record }
+    }
+
+    mutating func rememberBlogUndo(_ record: LibraryBlogRecord) {
+        let key = "blog:" + record.post.path
+        if !hasChanges(for: key) { blogUndo[record.post.path] = record }
     }
 }

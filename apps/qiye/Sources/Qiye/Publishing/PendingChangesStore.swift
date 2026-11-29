@@ -173,6 +173,14 @@ final class PendingChangesStore {
         if key.hasPrefix("talk:") {
             let id = String(key.dropFirst(5))
             if let undo = candidate.talkUndo.removeValue(forKey: id) { candidate.talks[id] = undo }
+        } else if key.hasPrefix("blog:") {
+            let path = String(key.dropFirst(5))
+            if let undo = candidate.blogUndo.removeValue(forKey: path) {
+                candidate.blogs[path] = undo
+            } else {
+                // Newly created published draft cancelled before first push reverts to unpublished draft.
+                candidate.blogs[path]?.state = .unpublished
+            }
         } else if key == "photo-order" {
             // Undoing a drag restores the wall to the last acknowledged website order.
             for (id, record) in candidate.photos where !record.purged && record.state == .published {
@@ -267,6 +275,72 @@ final class PendingChangesStore {
         let current = ordered.map(\.photo.id)
         let published = remote.compactMap(\.remote).map(\.id)
         try replace(current == published ? nil : .reorderPhotos(orderedIDs: current), key: "photo-order", in: &candidate)
+    }
+
+    func reconcileBlog(_ path: String, in candidate: inout PublishingDocument) throws {
+        guard let record = candidate.blogs[path] else { return }
+        let key = "blog:" + path
+        if record.purged {
+            let sources = (record.publishedSources ?? []) + [record.remote?.rawImageSource].compactMap { $0 }
+            let owned = sources.filter { PendingChange.Kind.repoDeletionPath(forSource: $0) != nil }
+            if record.remote != nil || !owned.isEmpty {
+                try replace(.deleteBlog(path: path, title: record.post.title, imageSources: Array(Set(owned))), key: key, in: &candidate)
+            } else {
+                try replace(nil, key: key, in: &candidate)
+                candidate.blogs.removeValue(forKey: path)
+                candidate.purgedBlogPaths.insert(path)
+            }
+        } else if record.state == .published {
+            let prepared = try preparePublicBlog(record.post)
+            let remoteMarkdown = record.remote?.serializedMarkdown()
+            if remoteMarkdown == prepared.markdown {
+                try replace(nil, key: key, in: &candidate)
+            } else {
+                try replace(.saveBlog(path: path, title: record.post.title, markdown: prepared.markdown, images: prepared.images), key: key, in: &candidate)
+            }
+        } else {
+            try replace(record.remote == nil ? nil : .unpublishBlog(path: path, title: record.post.title), key: key, in: &candidate)
+        }
+        if !candidate.hasChanges(for: key) { candidate.blogUndo.removeValue(forKey: path) }
+    }
+
+    private func preparePublicBlog(_ post: BlogPost) throws -> (markdown: String, images: [PendingChange.Kind.BlogImageSpec], publicPost: BlogPost) {
+        var specs: [PendingChange.Kind.BlogImageSpec] = []
+        var seenNames: Set<String> = []
+
+        func registerOwnedFile(_ url: URL) throws -> String {
+            let name = try ownedImageName(url)
+            let publicSrc = PendingChange.Kind.blogImageSource(slug: post.slug, imageName: name)
+            if seenNames.insert(name).inserted {
+                specs.append(.init(imageName: name, publicSource: publicSrc))
+            }
+            return publicSrc
+        }
+
+        var coverOverride: String? = nil
+        if let rawCover = post.rawImageSource, rawCover.hasPrefix("file://"), let fileURL = URL(string: rawCover) {
+            coverOverride = try registerOwnedFile(fileURL)
+        }
+
+        var rewrittenBody = post.body
+        let pattern = #"file://[^\s)"'>]+"#
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            let ns = rewrittenBody as NSString
+            let matches = regex.matches(in: rewrittenBody, range: NSRange(location: 0, length: ns.length))
+            for match in matches.reversed() {
+                let rawURL = ns.substring(with: match.range)
+                if let url = URL(string: rawURL), url.isFileURL {
+                    let publicSrc = try registerOwnedFile(url)
+                    if let range = Range(match.range, in: rewrittenBody) {
+                        rewrittenBody.replaceSubrange(range, with: publicSrc)
+                    }
+                }
+            }
+        }
+
+        let markdown = post.serializedMarkdown(coverSourceOverride: coverOverride, bodyOverride: rewrittenBody)
+        let publicPost = BlogPost.parse(markdown, path: post.path)
+        return (markdown, specs, publicPost)
     }
 
     private func publicTalkSource(id: String, image: TalkImage) -> String {
@@ -379,6 +453,23 @@ final class PendingChangesStore {
                 return $0.photo.id < $1.photo.id
             }
             for record in published { candidate.photos[record.photo.id]?.remoteOrder = record.order }
+        case .saveBlog(let path, _, let markdown, let images):
+            if var record = candidate.blogs[path] {
+                let published = BlogPost.parse(markdown, path: path)
+                record.remote = published
+                if record.state == .published { record.post = published }
+                let uploadedSources = images.map(\.publicSource)
+                record.publishedSources = Array(Set((record.publishedSources ?? []) + uploadedSources))
+                candidate.blogs[path] = record
+            }
+            candidate.blogUndo.removeValue(forKey: path)
+        case .unpublishBlog(let path, _):
+            candidate.blogs[path]?.remote = nil
+            candidate.blogUndo.removeValue(forKey: path)
+        case .deleteBlog(let path, _, _):
+            candidate.blogs.removeValue(forKey: path)
+            candidate.purgedBlogPaths.insert(path)
+            candidate.blogUndo.removeValue(forKey: path)
         }
     }
 
@@ -399,6 +490,10 @@ final class PendingChangesStore {
                         }
                     }
                 }
+            case .saveBlog(_, _, _, let images):
+                for image in images {
+                    assets["public" + image.publicSource] = try loadImage(named: image.imageName)
+                }
             default: break
             }
         }
@@ -406,10 +501,15 @@ final class PendingChangesStore {
     }
 
     private func buildBatch(snapshot: [PendingChange], repository: GitHubRepository, head: String) async throws -> GitHubRepository.BatchChange {
-        // Both manifests and local archives protect shared images. The repository
-        // additionally checks blog blobs in this head's immutable tree before deleting.
         let site = try await repository.getRepositoryFile(path: "src/data/site.json", ref: head)
         let photos = try await repository.getRepositoryFile(path: "src/data/photo-library.json", ref: head)
+        let touchesBlogs = snapshot.contains {
+            switch $0.kind {
+            case .saveBlog, .unpublishBlog, .deleteBlog: return true
+            default: return false
+            }
+        }
+        let postsIndex = touchesBlogs ? (try? await repository.getRepositoryFile(path: "src/content/posts.json", ref: head)) : nil
         var talkImages: [String: [TalkImage]] = [:]
         for record in document.talks.values where !record.purged {
             talkImages[record.post.id] = record.post.images
@@ -420,8 +520,10 @@ final class PendingChangesStore {
             }
         } + document.photos.values.filter { !$0.purged }.flatMap {
             [$0.photo.sourcePath, $0.photo.preview.absoluteString, $0.photo.previewLarge.absoluteString]
+        } + document.blogs.values.filter { !$0.purged }.flatMap {
+            ($0.publishedSources ?? []) + [$0.post.rawImageSource].compactMap { $0 }
         }
-        return try PublishingManifest.apply(snapshot, site: site, photos: photos,
+        return try PublishingManifest.apply(snapshot, site: site, photos: photos, postsIndex: postsIndex,
             talkImages: talkImages, retainedImageSources: retainedSources)
     }
 
@@ -467,10 +569,26 @@ final class PendingChangesStore {
         // Include undo records: cancelling an edit must be able to restore its images.
         let talks = Array(document.talks.values) + Array(document.talkUndo.values)
         let photos = Array(document.photos.values) + Array(document.photoUndo.values)
+        let blogs = Array(document.blogs.values) + Array(document.blogUndo.values)
         var retained = Set(document.changes.flatMap { $0.kind.imageNames })
         for record in talks {
             for image in record.post.images {
                 if let url = image.originalURL, url.isFileURL, let name = try? ownedImageName(url) { retained.insert(name) }
+            }
+        }
+        for record in blogs {
+            if let cover = record.post.rawImageSource, let url = URL(string: cover), url.isFileURL,
+               let name = try? ownedImageName(url) {
+                retained.insert(name)
+            }
+            if let regex = try? NSRegularExpression(pattern: #"file://[^\s)"'>]+"#) {
+                let ns = record.post.body as NSString
+                for match in regex.matches(in: record.post.body, range: NSRange(location: 0, length: ns.length)) {
+                    if let url = URL(string: ns.substring(with: match.range)), url.isFileURL,
+                       let name = try? ownedImageName(url) {
+                        retained.insert(name)
+                    }
+                }
             }
         }
         for record in photos {

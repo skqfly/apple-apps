@@ -89,6 +89,17 @@ private func expect(_ condition: @autoclosure () -> Bool, _ reason: String) thro
         try expect(post.description == "第一行摘要 第二行摘要", "Folded YAML description changed")
         try expect(post.body.hasPrefix("# 正文"), "Frontmatter leaked into article body")
         try expect(post.imageURL?.absoluteString == "https://mmddskq.top/photos/example.jpg", "Relative article images resolved incorrectly")
-        print("PASS: contribution parsing, missing counts, calendar gaps/duplicates/leap day, workflow state, article frontmatter and images")
+
+        let slug = BlogPost.sanitizeSlug("Hello Astro & LaTeX 2026!", fallbackDate: post.date)
+        try expect(slug == "hello-astro-latex-2026", "Slug sanitization produced unexpected value: \(slug)")
+        let cjkSlug = BlogPost.sanitizeSlug("纯中文标题", fallbackDate: post.date)
+        try expect(cjkSlug.hasPrefix("post-2026-11-07-"), "CJK-only title must fall back to dated slug: \(cjkSlug)")
+        let serialized = post.serializedMarkdown()
+        try expect(serialized.contains("pubDate: 2026-11-07\n"), "Astro schema requires unquoted YYYY-MM-DD pubDate")
+        try expect(serialized.contains("image: {"), "Astro schema requires image object frontmatter")
+        let reparsed = BlogPost.parse(serialized, path: post.path)
+        try expect(reparsed.title == post.title && reparsed.description == post.description && reparsed.imageURL == post.imageURL,
+                   "Serialized BlogPost did not round-trip cleanly")
+        print("PASS: contribution parsing, missing counts, calendar gaps/duplicates/leap day, workflow state, article frontmatter, serialization and images")
     }
 }

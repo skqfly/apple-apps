@@ -32,15 +32,11 @@ final class LongPhotoHitAreaTests: XCTestCase {
     }
 
     func testLongPortraitDraftDoesNotInterceptWebsiteSegmentTap() throws {
-        let sourcePicker = app.descendants(matching: .any)["content-status-picker"].firstMatch
-        XCTAssertTrue(sourcePicker.waitForExistence(timeout: 10), "Photos source picker must be exposed.")
+        let filterMenu = app.buttons["photo-filter-menu"].firstMatch
+        XCTAssertTrue(filterMenu.waitForExistence(timeout: 10), "Photos toolbar filter menu must be exposed.")
 
-        let draftsSegment = app.buttons["content-status-unpublished"]
-        let websiteSegment = app.buttons["content-status-published"]
-        XCTAssertTrue(draftsSegment.waitForExistence(timeout: 5))
-        XCTAssertTrue(websiteSegment.exists)
-        if !draftsSegment.isSelected { draftsSegment.tap() }
-        XCTAssertTrue(waitForSelection(draftsSegment), "The fixture's draft source must be selected.")
+        let activeFilterBar = app.descendants(matching: .any)["photo-active-filter-bar"].firstMatch
+        XCTAssertTrue(activeFilterBar.waitForExistence(timeout: 5), "Fixture launches filtered to 未发表 so the active filter chip must be visible.")
 
         let draft = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR identifier BEGINSWITH %@",
@@ -67,30 +63,43 @@ final class LongPhotoHitAreaTests: XCTestCase {
         closeButton.tap()
         XCTAssertTrue(waitForAbsence(detail), "Close must return to the draft grid.")
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
-        XCTAssertTrue(draftsSegment.isSelected)
-        attachScreenshot("Before website tap — long portrait draft")
+        attachScreenshot("Before filter switch — long portrait draft")
 
-        // Use the segment's physical center, as a finger would. A normal .tap()
-        // can choose an alternate hittable point and conceal an overlapping image.
-        XCTAssertTrue(websiteSegment.isHittable)
-        websiteSegment.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(waitForSelection(websiteSegment), "Tapping 网站 must select the website source; a long image must not steal the touch.")
-        XCTAssertFalse(draftsSegment.isSelected)
-        XCTAssertFalse(detail.exists, "Tapping 网站 must never present photo details.")
-        XCTAssertTrue(waitForAbsence(draft), "The local draft grid must disappear when 网站 is selected.")
-        XCTAssertTrue(sourcePicker.isHittable, "Source controls must remain usable after the switch.")
-        attachScreenshot("After website tap — website selected")
+        // Tap the physical center of the filter menu control above the grid;
+        // an unclipped long portrait image must not steal the touch.
+        XCTAssertTrue(filterMenu.isHittable)
+        filterMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let publishedItem = menuOption(identifier: "content-status-published", title: "已发表")
+        XCTAssertTrue(publishedItem.waitForExistence(timeout: 5), "Tapping the filter menu must open status options rather than photo details.")
+        publishedItem.tap()
+        XCTAssertFalse(detail.exists, "Switching to 已发表 must never present photo details.")
+        XCTAssertTrue(waitForAbsence(draft), "The local draft must disappear when 已发表 is selected.")
+        XCTAssertTrue(filterMenu.isHittable, "Filter controls must remain usable after the switch.")
+        attachScreenshot("After filter switch — published selected")
 
-        // Switching back also proves the fixture was not deleted or lost.
-        draftsSegment.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // Switching back to 未发表 proves the fixture was not deleted or lost.
+        filterMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let unpublishedItem = menuOption(identifier: "content-status-unpublished", title: "未发表")
+        XCTAssertTrue(unpublishedItem.waitForExistence(timeout: 5))
+        unpublishedItem.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         XCTAssertFalse(detail.exists)
+
+        // Also tap the physical center of the active-filter clear button sitting directly above the long portrait tile.
+        let clearFilter = app.buttons["photo-clear-filter"].firstMatch
+        XCTAssertTrue(clearFilter.waitForExistence(timeout: 5))
+        XCTAssertTrue(clearFilter.isHittable)
+        clearFilter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertFalse(detail.exists, "Tapping clear-filter directly above the long portrait draft must never open photo details.")
+        XCTAssertTrue(waitForAbsence(activeFilterBar), "Clearing the filter must return to the default 全部 photo wall with zero filter rows.")
+        XCTAssertTrue(draft.waitForExistence(timeout: 5), "The local draft must remain visible in the 全部 wall.")
     }
 
-    private func waitForSelection(_ element: XCUIElement) -> Bool {
-        XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isSelected == true OR selected == true"), object: element
-        )], timeout: 5) == .completed
+    private func menuOption(identifier: String, title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
+            identifier, title, "\(title)（"
+        )).firstMatch
     }
 
     private func waitForAbsence(_ element: XCUIElement) -> Bool {

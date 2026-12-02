@@ -57,35 +57,51 @@ final class TimelineFlowTests: XCTestCase {
     }
 
     func testUnpublishDeleteAndRestore() {
-        let menu = app.buttons["talk-actions-fixture-six"]
+        let row = app.descendants(matching: .any)["talk-row-fixture-six"].firstMatch
         let badge = app.descendants(matching: .any)["talk-status-badge-fixture-six"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
         XCTAssertTrue(badge.label.contains("已发表"))
+        XCTAssertFalse(app.buttons["talk-actions-fixture-six"].exists, "Card header ellipsis button must be removed.")
 
-        menu.tap()
-        app.buttons["下架到未发表"].tap()
+        triggerRowAction(swipeTitle: "下架", contextTitle: "下架到未发表", on: row, fallbackAnchor: badge)
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
         XCTAssertTrue(badge.label.contains("未发表"))
 
-        let published = app.buttons["talk-filter-published"]
+        let filterMenu = app.buttons["talk-filter-menu"].firstMatch
+        XCTAssertTrue(filterMenu.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["talk-filter-clear"].exists, "Default view must show zero filter rows.")
+
+        filterMenu.tap()
+        let published = talkFilterOption(identifier: "talk-filter-published", title: "已发表")
         XCTAssertTrue(published.waitForExistence(timeout: 5))
         published.tap()
-        XCTAssertTrue(published.isSelected)
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: badge
         )], timeout: 5) == .completed)
+        XCTAssertTrue(app.buttons["talk-filter-clear"].waitForExistence(timeout: 5))
 
-        let unpublished = app.buttons["talk-filter-unpublished"]
+        filterMenu.tap()
+        let unpublished = talkFilterOption(identifier: "talk-filter-unpublished", title: "未发表")
+        XCTAssertTrue(unpublished.waitForExistence(timeout: 5))
         unpublished.tap()
-        XCTAssertTrue(unpublished.isSelected)
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
-        app.buttons["talk-filter-all"].tap()
 
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.tap()
-        app.buttons["移到回收站"].tap()
-        app.sheets.buttons["移到回收站"].tap()
+        app.buttons["talk-filter-clear"].tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: app.buttons["talk-filter-clear"]
+        )], timeout: 5) == .completed)
+
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        triggerRowAction(swipeTitle: "删除", contextTitle: "移到回收站", on: row, fallbackAnchor: badge)
+        let confirmTrash = app.sheets.buttons["移到回收站"].firstMatch
+        if confirmTrash.waitForExistence(timeout: 3) {
+            confirmTrash.tap()
+        } else {
+            let fallbackTrash = app.buttons["移到回收站"].firstMatch
+            XCTAssertTrue(fallbackTrash.waitForExistence(timeout: 5))
+            fallbackTrash.tap()
+        }
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: badge
         )], timeout: 5) == .completed)
@@ -106,6 +122,28 @@ final class TimelineFlowTests: XCTestCase {
         app.tabBars.buttons["说说"].tap()
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
         XCTAssertTrue(badge.label.contains("未发表"))
+    }
+
+    private func talkFilterOption(identifier: String, title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@",
+            identifier, title
+        )).firstMatch
+    }
+
+    private func triggerRowAction(swipeTitle: String, contextTitle: String, on row: XCUIElement, fallbackAnchor: XCUIElement) {
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.08))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.08))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let swipeButton = app.buttons[swipeTitle].firstMatch
+        if swipeButton.waitForExistence(timeout: 3) {
+            swipeButton.tap()
+            return
+        }
+        fallbackAnchor.press(forDuration: 1.0)
+        let contextButton = app.buttons[contextTitle].firstMatch
+        XCTAssertTrue(contextButton.waitForExistence(timeout: 5), "Expected swipe action '\(swipeTitle)' or context menu action '\(contextTitle)'.")
+        contextButton.tap()
     }
 
     func testNineGridHasThreeRows() {

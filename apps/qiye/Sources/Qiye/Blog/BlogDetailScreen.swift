@@ -1,5 +1,281 @@
 import SwiftUI
 
+// MARK: - Editorial Wrapping Flow Layout
+
+struct EditorialFlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            lineHeight = max(lineHeight, size.height)
+            x += size.width + spacing
+        }
+        return CGSize(width: proposal.width ?? usedWidth, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var lines: [[(LayoutSubview, CGSize)]] = []
+        var currentLine: [(LayoutSubview, CGSize)] = []
+        var lineWidth: CGFloat = 0
+
+        for subview in subviews {
+            let rawSize = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let size = CGSize(width: min(rawSize.width, bounds.width), height: rawSize.height)
+            let needed = currentLine.isEmpty ? size.width : lineWidth + spacing + size.width
+            if !currentLine.isEmpty && needed > bounds.width {
+                lines.append(currentLine)
+                currentLine = [(subview, size)]
+                lineWidth = size.width
+            } else {
+                currentLine.append((subview, size))
+                lineWidth = needed
+            }
+        }
+        if !currentLine.isEmpty { lines.append(currentLine) }
+
+        var y = bounds.minY
+        for line in lines {
+            let lineHeight = line.map(\.1.height).max() ?? 0
+            var x = bounds.minX
+            for (subview, size) in line {
+                let centeredY = y + (lineHeight - size.height) * 0.5
+                subview.place(
+                    at: CGPoint(x: x, y: centeredY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
+                x += size.width + spacing
+            }
+            y += lineHeight + lineSpacing
+        }
+    }
+}
+
+// MARK: - Shared longBlog-Inspired Editorial Article View
+
+@MainActor
+struct ArticleEditorialView: View {
+    let post: BlogPost
+    let blocks: [MarkdownBlock]
+    let isDraft: Bool
+    var emptyBodyText: String? = nil
+    var onTapCover: (() -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.offlineWebsite) private var offlineWebsite
+
+    private var trimmedSummary: String {
+        post.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            editorialHeader
+                .id("article-top")
+
+            if post.hasCustomCover, let url = post.imageURL {
+                coverHero(url: url, alt: post.imageAlt)
+                    .padding(.top, 22)
+            }
+
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075))
+                .frame(height: 0.75)
+                .padding(.vertical, 24)
+
+            if blocks.isEmpty, let emptyBodyText {
+                Text(emptyBodyText)
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+            } else {
+                MarkdownBlocks(blocks: blocks, baseURL: post.websiteURL)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 56)
+        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var editorialHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(post.title)
+                .font(.title.weight(.bold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            // Whisper-quiet editorial metadata line (date · category · reading time)
+            EditorialFlowLayout(spacing: 6, lineSpacing: 6) {
+                if isDraft {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .strokeBorder(Color.secondary, lineWidth: 1.2)
+                            .frame(width: 6, height: 6)
+                        Text("未发表草稿")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065),
+                        in: Capsule()
+                    )
+                }
+
+                if post.date != .distantPast {
+                    Text(post.date, format: .dateTime.year().month().day())
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                if let category = post.category, !category.isEmpty {
+                    if post.date != .distantPast {
+                        Text("·")
+                            .font(.footnote)
+                            .foregroundStyle(.quaternary)
+                    }
+                    Text(category)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.72))
+                }
+
+                Text("·")
+                    .font(.footnote)
+                    .foregroundStyle(.quaternary)
+
+                Text("约 \(post.estimatedReadingMinutes) 分钟")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 12)
+
+            if !post.tags.isEmpty {
+                EditorialFlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(post.tags, id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.05),
+                                in: Capsule()
+                            )
+                    }
+                }
+                .padding(.top, 12)
+            }
+
+            if !trimmedSummary.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.24 : 0.18))
+                        .frame(width: 2.5)
+
+                    Text(trimmedSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(5.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 18)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func coverHero(url: URL, alt: String?) -> some View {
+        let local = url.isFileURL ? url : offlineWebsite?.imageURL(for: url)
+        let trimmedAlt = alt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let showsCaption = !trimmedAlt.isEmpty
+            && trimmedAlt != BlogPost.defaultImageAlt
+            && trimmedAlt != post.title
+
+        VStack(spacing: 8) {
+            if let local, local.pathExtension.lowercased() == "svg" {
+                DirectorySVG(url: local) { Color.clear }
+                    .frame(height: 215)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                let imageCard = Group {
+                    if let local {
+                        LocalPhotoImage(url: local, maximumPixelSize: 1_600)
+                    } else {
+                        AsyncImage(url: url) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                            } else {
+                                Color.primary.opacity(0.05)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 220)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
+                            lineWidth: 0.75
+                        )
+                }
+                .shadow(
+                    color: colorScheme == .dark ? .clear : Color.black.opacity(0.05),
+                    radius: 14, y: 4
+                )
+
+                if let onTapCover {
+                    Button {
+                        onTapCover()
+                    } label: {
+                        imageCard
+                    }
+                    .buttonStyle(CollectionPressStyle())
+                    .accessibilityLabel(trimmedAlt.isEmpty ? "文章封面图" : trimmedAlt)
+                    .accessibilityHint("轻点全屏缩放查看")
+                } else {
+                    imageCard
+                        .accessibilityLabel(trimmedAlt.isEmpty ? "文章封面图" : trimmedAlt)
+                }
+            }
+
+            if showsCaption {
+                Text(trimmedAlt)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+            }
+        }
+    }
+}
+
+// MARK: - Blog Detail Screen
+
 @MainActor
 struct BlogDetailScreen: View {
     let post: BlogPost
@@ -10,7 +286,6 @@ struct BlogDetailScreen: View {
     var defaultAuthor: String = "skqfly"
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -30,7 +305,7 @@ struct BlogDetailScreen: View {
     var body: some View {
         let active = currentPost
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 0) {
                 if let notice {
                     Text(notice)
                         .font(.caption.weight(.medium))
@@ -38,80 +313,21 @@ struct BlogDetailScreen: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
                         .liquidGlassCapsule(interactive: false)
+                        .padding(.top, 8)
+                        .padding(.horizontal, AppPageLayout.horizontalInset)
                         .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        if currentState == .unpublished {
-                            Text("未发表草稿")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.orange)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background(Color.orange.opacity(colorScheme == .dark ? 0.22 : 0.12), in: Capsule())
-                        }
-
-                        if let category = active.category, !category.isEmpty {
-                            Text(category)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background(
-                                    Color.appAccent.opacity(colorScheme == .dark ? 0.22 : 0.10),
-                                    in: Capsule()
-                                )
-                        }
-                        if active.date != .distantPast {
-                            Text(active.date, format: .dateTime.year().month().day())
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("· 约 \(active.estimatedReadingMinutes) 分钟")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Text(active.title).appContentTitle()
-
-                    if !active.tags.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(active.tags, id: \.self) { tag in
-                                    Text("#\(tag)")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(Color.teal)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Color.teal.opacity(colorScheme == .dark ? 0.18 : 0.11), in: Capsule())
-                                }
-                            }
-                        }
-                    }
-
-                    if !active.description.isEmpty {
-                        Text(active.description)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineSpacing(4)
-                    }
+                ArticleEditorialView(
+                    post: active,
+                    blocks: MarkdownBlock.parse(active.body),
+                    isDraft: currentState == .unpublished,
+                    emptyBodyText: nil
+                ) {
+                    Haptics.light()
+                    viewingCover = true
                 }
-
-                if active.hasCustomCover, let url = active.imageURL {
-                    coverHero(url: url, alt: active.imageAlt)
-                }
-
-                Divider()
-
-                MarkdownBlocks(active.body, baseURL: active.websiteURL)
-                    .lineSpacing(6)
             }
-            .padding(.horizontal, AppPageLayout.horizontalInset)
-            .padding(.top, AppPageLayout.topInset)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
         .appPageBackground()
         .appNavigationTitle("博客")
@@ -223,49 +439,6 @@ struct BlogDetailScreen: View {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                 if notice == text { notice = nil }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func coverHero(url: URL, alt: String?) -> some View {
-        let local = url.isFileURL ? url : offlineWebsite?.imageURL(for: url)
-        if let local, local.pathExtension.lowercased() == "svg" {
-            DirectorySVG(url: local) { Color.clear }
-                .frame(height: 210)
-                .clipShape(.rect(cornerRadius: 18))
-        } else {
-            Button {
-                Haptics.light()
-                viewingCover = true
-            } label: {
-                Group {
-                    if let local {
-                        LocalPhotoImage(url: local, maximumPixelSize: 1_600)
-                    } else {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Color.secondary.opacity(0.08)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 210)
-                .clipped()
-                .clipShape(.rect(cornerRadius: 18))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08),
-                            lineWidth: 1
-                        )
-                }
-            }
-            .buttonStyle(CollectionPressStyle())
-            .accessibilityLabel(alt ?? "文章封面图")
-            .accessibilityHint("轻点全屏缩放查看")
         }
     }
 }

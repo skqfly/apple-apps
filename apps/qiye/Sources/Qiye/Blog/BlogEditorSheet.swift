@@ -231,6 +231,30 @@ final class MarkdownEditorController {
         pattern: #"^(\s*)(- \[[ xX]\] |[-*+] |(\d{1,6})\. |> )"#
     )
 
+    func focusBody() {
+        textView?.becomeFirstResponder()
+    }
+
+    /// Returns the caret offset while actively editing, or the first visible character
+    /// in the editor viewport when scrolled with keyboard dismissed (longBlog-style anchor).
+    func currentPreviewFocusOffset() -> Int {
+        guard let tv = textView else { return cursorLocation }
+        let total = (tv.text ?? "").utf16.count
+        guard total > 0 else { return 0 }
+        if tv.isFirstResponder {
+            return min(max(0, tv.selectedRange.location), total)
+        }
+        let topPoint = CGPoint(
+            x: tv.textContainerInset.left + 4,
+            y: max(0, tv.contentOffset.y) + tv.textContainerInset.top + 4
+        )
+        if let visiblePos = tv.closestPosition(to: topPoint) {
+            let offset = tv.offset(from: tv.beginningOfDocument, to: visiblePos)
+            return min(max(0, offset), total)
+        }
+        return min(max(0, cursorLocation), total)
+    }
+
     func syncSelectionState() {
         guard let tv = textView else { return }
         let text = tv.text ?? ""
@@ -541,12 +565,13 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
         let tv = UITextView()
         tv.delegate = context.coordinator
         tv.backgroundColor = .clear
+        tv.tintColor = UIColor(Color.adaptiveAccent(colorScheme))
         tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
         tv.autocapitalizationType = .sentences
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
-        tv.textContainerInset = UIEdgeInsets(top: 14, left: 10, bottom: 20, right: 10)
+        tv.textContainerInset = UIEdgeInsets(top: 14, left: 16, bottom: 20, right: 16)
         tv.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 140, right: 0)
         tv.font = UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
         controller.textView = tv
@@ -557,6 +582,7 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
     func updateUIView(_ tv: UITextView, context: Context) {
         context.coordinator.parent = self
         controller.textView = tv
+        tv.tintColor = UIColor(Color.adaptiveAccent(colorScheme))
 
         // Dynamic writing room: keep the last line comfortably above the dock & keyboard.
         let room = max(120, floor(tv.bounds.height * 0.42))
@@ -664,17 +690,19 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             let selected = textView.selectedRange
             let baseFont = UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
             let boldFont = UIFont.monospacedSystemFont(ofSize: 15.5, weight: .bold)
+            let headingFont = UIFont.monospacedSystemFont(ofSize: 16, weight: .bold)
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 5
+            paragraph.lineSpacing = 5.5
 
             let isDark = scheme == .dark
-            let plainColor = isDark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1)
-            let headingColor = isDark ? UIColor(red: 0.45, green: 0.86, blue: 0.74, alpha: 1) : UIColor(red: 0.13, green: 0.46, blue: 0.37, alpha: 1)
-            let codeColor = isDark ? UIColor(red: 0.95, green: 0.66, blue: 0.46, alpha: 1) : UIColor(red: 0.70, green: 0.28, blue: 0.10, alpha: 1)
-            let quoteColor = isDark ? UIColor(white: 0.62, alpha: 1) : UIColor(white: 0.42, alpha: 1)
-            let calloutColor = isDark ? UIColor(red: 0.98, green: 0.76, blue: 0.36, alpha: 1) : UIColor(red: 0.78, green: 0.45, blue: 0.05, alpha: 1)
-            let linkColor = isDark ? UIColor(red: 0.52, green: 0.78, blue: 1.0, alpha: 1) : UIColor(red: 0.12, green: 0.38, blue: 0.72, alpha: 1)
-            let mathColor = isDark ? UIColor(red: 0.82, green: 0.68, blue: 0.98, alpha: 1) : UIColor(red: 0.45, green: 0.22, blue: 0.68, alpha: 1)
+            let plainColor = isDark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.13, alpha: 1)
+            let headingColor = isDark ? UIColor(white: 0.99, alpha: 1) : UIColor(white: 0.05, alpha: 1)
+            let markerColor = isDark ? UIColor(white: 0.45, alpha: 1) : UIColor(white: 0.56, alpha: 1)
+            let codeColor = isDark ? UIColor(red: 0.85, green: 0.65, blue: 0.52, alpha: 1) : UIColor(red: 0.54, green: 0.28, blue: 0.14, alpha: 1)
+            let quoteColor = isDark ? UIColor(white: 0.58, alpha: 1) : UIColor(white: 0.44, alpha: 1)
+            let calloutColor = isDark ? UIColor(red: 0.88, green: 0.70, blue: 0.36, alpha: 1) : UIColor(red: 0.64, green: 0.40, blue: 0.08, alpha: 1)
+            let linkColor = isDark ? UIColor(red: 0.56, green: 0.74, blue: 0.95, alpha: 1) : UIColor(red: 0.18, green: 0.38, blue: 0.64, alpha: 1)
+            let mathColor = isDark ? UIColor(red: 0.74, green: 0.66, blue: 0.92, alpha: 1) : UIColor(red: 0.40, green: 0.28, blue: 0.60, alpha: 1)
 
             let attr = NSMutableAttributedString(string: text, attributes: [
                 .font: baseFont,
@@ -683,20 +711,23 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             ])
             let full = NSRange(location: 0, length: ns.length)
 
-            func style(_ pattern: String, options: NSRegularExpression.Options = [], color: UIColor, font: UIFont? = nil) {
+            func style(_ pattern: String, options: NSRegularExpression.Options = [], color: UIColor, font: UIFont? = nil, group: Int = 0) {
                 guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return }
                 for m in regex.matches(in: text, range: full) {
-                    attr.addAttribute(.foregroundColor, value: color, range: m.range)
-                    if let font { attr.addAttribute(.font, value: font, range: m.range) }
+                    let target = m.range(at: group)
+                    guard target.location != NSNotFound else { continue }
+                    attr.addAttribute(.foregroundColor, value: color, range: target)
+                    if let font { attr.addAttribute(.font, value: font, range: target) }
                 }
             }
 
-            style(#"^#{1,6}\s+.*$"#, options: [.anchorsMatchLines], color: headingColor, font: boldFont)
+            style(#"^#{1,6}\s+.*$"#, options: [.anchorsMatchLines], color: headingColor, font: headingFont)
+            style(#"^(#{1,6})\s+"#, options: [.anchorsMatchLines], color: markerColor, group: 1)
             style(#"^>\s+.*$"#, options: [.anchorsMatchLines], color: quoteColor)
             style(#"^>\s+\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\].*$"#, options: [.anchorsMatchLines, .caseInsensitive], color: calloutColor, font: boldFont)
-            style(#"\*\*[^*\n]+\*\*"#, color: plainColor, font: boldFont)
-            style(#"`[^`\n]+`"#, color: codeColor)
-            style(#"```[\s\S]*?```"#, color: codeColor)
+            style(#"\*\*[^*\n]+\*\*"#, color: headingColor, font: boldFont)
+            style(#"`[^`\n]+`"#, color: codeColor, font: baseFont)
+            style(#"```[\s\S]*?```"#, color: codeColor, font: baseFont)
             style(#"(?<!\\)\$[^$\n]+\$|\$\$[\s\S]*?\$\$"#, color: mathColor)
             style(#"!?\[[^\]]*\]\([^)]+\)"#, color: linkColor)
 
@@ -716,8 +747,6 @@ private struct MarkdownFormatPanel: View {
 
     @Environment(\.colorScheme) private var colorScheme
     private let codeLanguages = ["bash", "python", "swift", "latex", "nginx", "yaml", "json", "matlab", "sql", "typescript"]
-
-    private var accent: Color { Color.adaptiveAccent(colorScheme) }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -846,11 +875,11 @@ private struct MarkdownFormatPanel: View {
         } label: {
             Text(title)
                 .font(.system(size: fontSize, weight: level > 0 ? .bold : .regular))
-                .foregroundStyle(isActive ? accent : .primary)
+                .foregroundStyle(isActive ? Color.adaptiveOnAccent(colorScheme) : .primary)
                 .padding(.horizontal, 13)
                 .frame(height: 40)
                 .background(
-                    isActive ? Color.appAccent.opacity(0.20) : Color.primary.opacity(0.08),
+                    isActive ? Color.adaptiveAccent(colorScheme) : Color.primary.opacity(0.08),
                     in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                 )
         }
@@ -900,23 +929,13 @@ struct BlogEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
-    enum EditorTab: String, CaseIterable, Identifiable {
-        case write = "编写"
-        case preview = "预览"
-        case raw = "Frontmatter"
-        var id: String { rawValue }
-    }
-
-    @State private var mode: EditorTab = .write
     @State private var title: String
     @State private var slug: String
     @State private var description: String
     @State private var category: String
     @State private var tags: [String]
-    @State private var newTagInput = ""
     @State private var author: String
     @State private var date: Date
     @State private var coverSource: String
@@ -924,13 +943,14 @@ struct BlogEditorSheet: View {
     @State private var bodyText: String
     @State private var publishState: ContentStatusFilter
     @State private var selectedTemplateID: String?
-    @State private var showsTemplateStrip: Bool
-    @State private var showsMetadataInspector: Bool
-    @State private var pendingTemplate: BlogMarkdownTemplate?
+
+    @State private var showsArticleInfoSheet = false
+    @State private var showsPreviewSheet = false
+    @State private var previewFocusOffset = 0
+
     @State private var coverPickerItem: PhotosPickerItem?
     @State private var inlineImagePickerItem: PhotosPickerItem?
     @State private var showsInlinePhotoSheet = false
-    @State private var showsSitePhotoCoverPicker = false
     @State private var showsSitePhotoInlinePicker = false
     @State private var showsDiscardConfirm = false
     @State private var showsTableAlert = false
@@ -942,7 +962,6 @@ struct BlogEditorSheet: View {
     @State private var activeAIRequest: AIWritingRequest?
     @State private var recoveryCandidate: BlogDraftRecoverySnapshot?
     @State private var didCheckRecovery = false
-    @State private var previewTargetBlockIndex: Int?
     @State private var autosaveTask: Task<Void, Never>?
     @State private var busy = false
     @State private var error: String?
@@ -990,8 +1009,6 @@ struct BlogEditorSheet: View {
         _coverAlt = State(initialValue: initAlt)
         _bodyText = State(initialValue: initBody)
         _publishState = State(initialValue: initState)
-        _showsTemplateStrip = State(initialValue: post == nil)
-        _showsMetadataInspector = State(initialValue: post == nil)
 
         recoverySlot = BlogDraftRecoveryStore.slotKey(for: post)
         initialSnapshot = Self.makeSnapshotKey(
@@ -1018,15 +1035,14 @@ struct BlogEditorSheet: View {
     private var canSave: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !busy }
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
 
+    private var hasCustomCover: Bool {
+        let trimmed = coverSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.lowercased() != BlogPost.defaultImageSource
+    }
+
     private var suggestedCategories: [String] {
         let base = ["Notes", "Linux", "Game", "Math", "Projects", "Tools"]
         return Array(Set(base + existingCategories)).sorted()
-    }
-
-    private var suggestedTags: [String] {
-        let lowerActive = Set(tags.map { $0.lowercased() })
-        return BlogPost.normalizeTags(existingTags + ["SwiftUI", "Linux", "Math", "AI", "笔记"])
-            .filter { !lowerActive.contains($0.lowercased()) }
     }
 
     private var previewPost: BlogPost {
@@ -1055,317 +1071,232 @@ struct BlogEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                topModeAndTemplateStrip
-
-                Divider()
-
-                switch mode {
-                case .write:
-                    writeWorkspace
-                case .preview:
-                    livePreviewWorkspace
-                case .raw:
-                    rawFrontmatterWorkspace
-                }
-            }
-            .appPageBackground()
-            .appNavigationTitle(post == nil ? "新建文章" : "编辑文章")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        if isDirty { showsDiscardConfirm = true } else { cleanupAndDismiss() }
-                    } label: {
-                        ToolbarActionIcon("取消", systemImage: "xmark")
-                    }
-                    .disabled(busy)
-                }
-
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(action: saveArticle) {
-                        ToolbarActionIcon(
-                            publishState == .published ? "上架保存" : "保存草稿",
-                            systemImage: publishState == .published ? "paperplane" : "checkmark"
-                        )
-                    }
-                    .toolbarConfirmationStyle()
-                    .disabled(!canSave)
-                    .accessibilityIdentifier("blog-editor-save")
-                }
-            }
-            .interactiveDismissDisabled(isDirty || busy)
-            .confirmationDialog("放弃未保存的文章修改？", isPresented: $showsDiscardConfirm, titleVisibility: .visible) {
-                Button("保留本地恢复草稿并退出") {
-                    persistRecoveryNow()
-                    dismiss()
-                }
-                Button("放弃并清除草稿", role: .destructive) {
-                    cleanupAndDismiss()
-                }
-                Button("继续编辑", role: .cancel) { }
-            } message: {
-                Text("你可以保留恢复草稿以便下次继续，或直接放弃本次修改。")
-            }
-            .confirmationDialog(
-                "套用「\(pendingTemplate?.name ?? "")」模板",
-                isPresented: Binding(get: { pendingTemplate != nil }, set: { if !$0 { pendingTemplate = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let template = pendingTemplate {
-                    Button("追加到当前正文末尾") {
-                        applyTemplate(template, replaceBody: false)
-                        pendingTemplate = nil
-                    }
-                    Button("替换当前正文", role: .destructive) {
-                        applyTemplate(template, replaceBody: true)
-                        pendingTemplate = nil
-                    }
-                }
-                Button("取消", role: .cancel) { pendingTemplate = nil }
-            }
-            .alert("发现未保存的本地草稿", isPresented: Binding(get: { recoveryCandidate != nil }, set: { if !$0 { recoveryCandidate = nil } })) {
-                Button("放弃草稿", role: .destructive) {
-                    BlogDraftRecoveryStore.remove(for: recoverySlot)
-                    recoveryCandidate = nil
-                }
-                Button("恢复草稿") {
-                    if let snap = recoveryCandidate {
-                        title = snap.title
-                        slug = snap.slug
-                        description = snap.description
-                        category = snap.category
-                        tags = snap.tags
-                        coverSource = snap.coverSource
-                        coverAlt = snap.coverAlt
-                        bodyText = snap.body
-                    }
-                    recoveryCandidate = nil
-                }
-            } message: {
-                Text("检测到上次编辑未保存的本地恢复草稿，是否立即恢复？")
-            }
-            .alert("插入 Markdown 表格", isPresented: $showsTableAlert) {
-                TextField("行数（不含表头，默认 3）", text: $tableRowsText)
-                    .keyboardType(.numberPad)
-                TextField("列数（默认 3）", text: $tableColsText)
-                    .keyboardType(.numberPad)
-                Button("插入") {
-                    editorController.insertTable(
-                        rows: Int(tableRowsText) ?? 3,
-                        columns: Int(tableColsText) ?? 3
-                    )
-                }
-                Button("取消", role: .cancel) { }
-            } message: {
-                Text("指定需要生成的表格行数与列数。")
-            }
-            .alert("AI 自定义指令", isPresented: $showsCustomAIAlert) {
-                TextField("例如：改写为更简洁的技术表达", text: $customAIInstruction)
-                Button("生成") {
-                    let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-                    customAIInstruction = ""
-                    if !instruction.isEmpty { runCustomAI(instruction: instruction) }
-                }
-                Button("取消", role: .cancel) { customAIInstruction = "" }
-            } message: {
-                Text(editorController.selectionLength > 0 ? "将作用于当前选中的文字，确认后替换所选内容。" : "以全文为参考，确认后插入到光标位置。")
-            }
-            .photosPicker(isPresented: $showsInlinePhotoSheet, selection: $inlineImagePickerItem, matching: .images)
-            .sheet(isPresented: $showsSitePhotoCoverPicker) {
-                SitePhotoPicker(photos: library.photos(in: .published), limit: 1) { chosen in
-                    if let first = chosen.first {
-                        coverSource = first.src
-                        if let alt = first.alt, !alt.isEmpty { coverAlt = alt }
-                    }
-                }
-            }
-            .sheet(isPresented: $showsSitePhotoInlinePicker) {
-                SitePhotoPicker(photos: library.photos(in: .published), limit: 1) { chosen in
-                    if let first = chosen.first {
-                        let alt = (first.alt?.isEmpty == false) ? first.alt! : "文章配图"
-                        let snippet = "![\(alt)](\(first.src))"
-                        editorController.insertBlock(snippet)
-                        if !bodyText.contains(first.src) {
-                            bodyText = bodyText.isEmpty ? snippet : (bodyText + "\n\n" + snippet)
+            writeCanvas
+                .appPageBackground()
+                .appNavigationTitle(post == nil ? "新建文章" : "编辑文章")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button {
+                            if isDirty { showsDiscardConfirm = true } else { cleanupAndDismiss() }
+                        } label: {
+                            ToolbarActionIcon("取消", systemImage: "xmark")
                         }
+                        .disabled(busy)
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Haptics.light()
+                            editorController.dismissKeyboard()
+                            showsArticleInfoSheet = true
+                        } label: {
+                            ToolbarActionIcon("文章信息", systemImage: "slider.horizontal.3")
+                        }
+                        .accessibilityIdentifier("blog-editor-info")
+                        .disabled(busy)
+                    }
+
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: saveArticle) {
+                            ToolbarActionIcon(
+                                publishState == .published ? "上架保存" : "保存草稿",
+                                systemImage: publishState == .published ? "paperplane" : "checkmark"
+                            )
+                        }
+                        .toolbarConfirmationStyle()
+                        .disabled(!canSave)
+                        .accessibilityIdentifier("blog-editor-save")
                     }
                 }
-            }
-            .sheet(isPresented: $showsAISettings) {
-                NavigationStack {
-                    AISettingsScreen(isPresentedInSheet: true)
-                }
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-            }
-            .sheet(item: $activeAIRequest) { request in
-                AIResultSheet(request: request)
-            }
-            .onChange(of: coverPickerItem) { _, item in
-                guard let item else { return }
-                Task { await importCoverPhoto(item) }
-            }
-            .onChange(of: inlineImagePickerItem) { _, item in
-                guard let item else { return }
-                Task { await importInlinePhoto(item) }
-            }
-            .onChange(of: currentSnapshot) { _, _ in
-                scheduleAutosave()
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .inactive || phase == .background {
-                    persistRecoveryNow()
-                }
-            }
-            .onAppear {
-                checkRecoveryDraftIfNeeded()
-            }
-            .onDisappear {
-                autosaveTask?.cancel()
-            }
-        }
-    }
-
-    // MARK: - Top Mode & Starter Template Strip
-
-    private var topModeAndTemplateStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Picker("编辑模式", selection: $mode) {
-                    ForEach(EditorTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                .interactiveDismissDisabled(isDirty || busy)
+                .confirmationDialog("放弃未保存的文章修改？", isPresented: $showsDiscardConfirm, titleVisibility: .visible) {
+                    Button("保留本地恢复草稿并退出") {
+                        persistRecoveryNow()
+                        dismiss()
                     }
-                }
-                .pickerStyle(.segmented)
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                        showsTemplateStrip.toggle()
+                    Button("放弃并清除草稿", role: .destructive) {
+                        cleanupAndDismiss()
                     }
-                } label: {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(showsTemplateStrip ? accent : .secondary)
-                        .frame(width: 34, height: 32)
-                        .background(
-                            showsTemplateStrip ? Color.appAccent.opacity(0.16) : Color.primary.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    Button("继续编辑", role: .cancel) { }
+                } message: {
+                    Text("你可以保留恢复草稿以便下次继续，或直接放弃本次修改。")
+                }
+                .alert("发现未保存的本地草稿", isPresented: Binding(get: { recoveryCandidate != nil }, set: { if !$0 { recoveryCandidate = nil } })) {
+                    Button("放弃草稿", role: .destructive) {
+                        BlogDraftRecoveryStore.remove(for: recoverySlot)
+                        recoveryCandidate = nil
+                    }
+                    Button("恢复草稿") {
+                        if let snap = recoveryCandidate {
+                            title = snap.title
+                            slug = snap.slug
+                            description = snap.description
+                            category = snap.category
+                            tags = snap.tags
+                            coverSource = snap.coverSource
+                            coverAlt = snap.coverAlt
+                            bodyText = snap.body
+                        }
+                        recoveryCandidate = nil
+                    }
+                } message: {
+                    Text("检测到上次编辑未保存的本地恢复草稿，是否立即恢复？")
+                }
+                .alert("插入 Markdown 表格", isPresented: $showsTableAlert) {
+                    TextField("行数（不含表头，默认 3）", text: $tableRowsText)
+                        .keyboardType(.numberPad)
+                    TextField("列数（默认 3）", text: $tableColsText)
+                        .keyboardType(.numberPad)
+                    Button("插入") {
+                        editorController.insertTable(
+                            rows: Int(tableRowsText) ?? 3,
+                            columns: Int(tableColsText) ?? 3
                         )
+                    }
+                    Button("取消", role: .cancel) { }
+                } message: {
+                    Text("指定需要生成的表格行数与列数。")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换 Markdown 模板栏")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, showsTemplateStrip ? 0 : 8)
-
-            if showsTemplateStrip {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        Text("模板")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.trailing, 2)
-
-                        ForEach(BlogMarkdownTemplate.presets) { template in
-                            let active = selectedTemplateID == template.id
-                            Button {
-                                selectTemplate(template)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: template.symbol)
-                                        .font(.system(size: 11, weight: .semibold))
-                                    Text(template.name)
-                                        .font(.caption.weight(.medium))
-                                }
-                                .foregroundStyle(active ? Color.white : Color.primary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    active ? Color.appAccent : Color.primary.opacity(0.06),
-                                    in: Capsule()
-                                )
+                .alert("AI 自定义指令", isPresented: $showsCustomAIAlert) {
+                    TextField("例如：改写为更简洁的技术表达", text: $customAIInstruction)
+                    Button("生成") {
+                        let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                        customAIInstruction = ""
+                        if !instruction.isEmpty { runCustomAI(instruction: instruction) }
+                    }
+                    Button("取消", role: .cancel) { customAIInstruction = "" }
+                } message: {
+                    Text(editorController.selectionLength > 0 ? "将作用于当前选中的文字，确认后替换所选内容。" : "以全文为参考，确认后插入到光标位置。")
+                }
+                .photosPicker(isPresented: $showsInlinePhotoSheet, selection: $inlineImagePickerItem, matching: .images)
+                .sheet(isPresented: $showsSitePhotoInlinePicker) {
+                    SitePhotoPicker(photos: library.photos(in: .published), limit: 1) { chosen in
+                        if let first = chosen.first {
+                            let alt = (first.alt?.isEmpty == false) ? first.alt! : "文章配图"
+                            let snippet = "![\(alt)](\(first.src))"
+                            editorController.insertBlock(snippet)
+                            if !bodyText.contains(first.src) {
+                                bodyText = bodyText.isEmpty ? snippet : (bodyText + "\n\n" + snippet)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
                 }
-            }
+                .sheet(isPresented: $showsArticleInfoSheet) {
+                    BlogArticleInfoSheet(
+                        publishState: $publishState,
+                        category: $category,
+                        date: $date,
+                        slug: $slug,
+                        description: $description,
+                        tags: $tags,
+                        coverSource: $coverSource,
+                        coverAlt: $coverAlt,
+                        coverPickerItem: $coverPickerItem,
+                        selectedTemplateID: $selectedTemplateID,
+                        isNewArticle: post == nil,
+                        title: title,
+                        bodyText: bodyText,
+                        estimatedReadingMinutes: previewPost.estimatedReadingMinutes,
+                        suggestedCategories: suggestedCategories,
+                        existingTags: existingTags,
+                        sitePhotos: library.photos(in: .published),
+                        isImportingCover: busy,
+                        onApplyTemplate: { template, replaceBody in
+                            applyTemplate(template, replaceBody: replaceBody)
+                        }
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+                }
+                .sheet(isPresented: $showsPreviewSheet) {
+                    BlogArticlePreviewSheet(
+                        post: previewPost,
+                        isDraft: publishState == .unpublished,
+                        focusUTF16Offset: previewFocusOffset
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+                }
+                .sheet(isPresented: $showsAISettings) {
+                    NavigationStack {
+                        AISettingsScreen(isPresentedInSheet: true)
+                    }
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+                }
+                .sheet(item: $activeAIRequest) { request in
+                    AIResultSheet(request: request)
+                }
+                .onChange(of: coverPickerItem) { _, item in
+                    guard let item else { return }
+                    Task { await importCoverPhoto(item) }
+                }
+                .onChange(of: inlineImagePickerItem) { _, item in
+                    guard let item else { return }
+                    Task { await importInlinePhoto(item) }
+                }
+                .onChange(of: currentSnapshot) { _, _ in
+                    scheduleAutosave()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .inactive || phase == .background {
+                        persistRecoveryNow()
+                    }
+                }
+                .onAppear {
+                    checkRecoveryDraftIfNeeded()
+                }
+                .onDisappear {
+                    autosaveTask?.cancel()
+                }
         }
     }
 
-    // MARK: - Write Workspace + Floating Apple Notes Dock
+    // MARK: - Calm, Distraction-Free Writing Canvas
 
-    private var writeWorkspace: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 9) {
-                TextField("文章标题", text: $title)
-                    .font(.title3.weight(.bold))
-                    .accessibilityIdentifier("blog-editor-title")
+    private var writeCanvas: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("文章标题", text: $title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.primary)
+                .tint(accent)
+                .submitLabel(.next)
+                .onSubmit { editorController.focusBody() }
+                .accessibilityIdentifier("blog-editor-title")
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
 
-                TextField("简短摘要（支持使用 AI 一键生成或润色）", text: $description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            metadataTriggerStrip
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
 
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                        showsMetadataInspector.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(publishState == .published ? Color(red: 0.18, green: 0.72, blue: 0.48) : Color.orange)
-                            .frame(width: 6.5, height: 6.5)
-                        Text(publishState == .published ? "上架发表" : "未发表草稿")
-                            .fontWeight(.semibold)
-                        Text("·")
-                        Text(category.isEmpty ? "Notes" : category)
-                            .foregroundStyle(accent)
-                        if !tags.isEmpty {
-                            Text("· \(tags.count) 标签")
-                        }
-                        Spacer()
-                        Text("约 \(previewPost.estimatedReadingMinutes) 分钟")
-                            .monospacedDigit()
-                            .foregroundStyle(.tertiary)
-                        Text(showsMetadataInspector ? "收起" : "属性与标签")
-                        Image(systemName: showsMetadataInspector ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.065))
+                .frame(height: 0.5)
+                .padding(.horizontal, 20)
 
-                if showsMetadataInspector {
-                    metadataInspectorPanel
-                }
-
-                if let error {
-                    Label(error, systemImage: "exclamationmark.circle")
+            if let error {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                    Text(error)
+                        .font(.caption)
                 }
+                .foregroundStyle(.red)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color.appSurface.opacity(0.65))
-
-            Divider()
 
             ZStack(alignment: .topLeading) {
                 if bodyText.isEmpty {
-                    Text("开始撰写 Markdown 正文… 列表行末回车自动续行，点下方 Aa 切换 Apple Notes 风格格式面板，点 ✨ 调用 AI 写作助手。")
-                        .font(.callout)
+                    Text("开始撰写正文…")
+                        .font(.system(size: 15, design: .monospaced))
                         .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 15)
+                        .padding(.horizontal, 21)
+                        .padding(.top, 14)
                         .allowsHitTesting(false)
                 }
 
@@ -1386,13 +1317,90 @@ struct BlogEditorSheet: View {
         }
     }
 
+    /// Whisper-quiet single-line metadata summary that opens the native grouped
+    /// `文章信息` inspector sheet on tap — keeping the writing canvas uncluttered.
+    private var metadataTriggerStrip: some View {
+        Button {
+            Haptics.light()
+            editorController.dismissKeyboard()
+            showsArticleInfoSheet = true
+        } label: {
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4.5) {
+                            if publishState == .published {
+                                Circle()
+                                    .fill(accent)
+                                    .frame(width: 6, height: 6)
+                            } else {
+                                Circle()
+                                    .strokeBorder(Color.secondary, lineWidth: 1.2)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text(publishState == .published ? "已发表" : "未发表")
+                                .fontWeight(.medium)
+                                .foregroundStyle(.primary.opacity(0.76))
+                        }
+
+                        metadataDot
+                        Text(category.isEmpty ? "Notes" : category)
+
+                        metadataDot
+                        Text(ContentDate.string(date))
+                            .monospacedDigit()
+
+                        if !tags.isEmpty {
+                            metadataDot
+                            Text("\(tags.count) 个标签")
+                        }
+
+                        if hasCustomCover {
+                            metadataDot
+                            HStack(spacing: 3) {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                Text("封面")
+                            }
+                        }
+
+                        if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            metadataDot
+                            Text("摘要")
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+                .allowsHitTesting(false)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("blog-editor-metadata-strip")
+        .accessibilityLabel("文章信息，\(publishState == .published ? "已发表" : "未发表")，分类 \(category.isEmpty ? "Notes" : category)")
+        .accessibilityHint("轻点编辑状态、分类、日期、标签、摘要与封面")
+    }
+
+    private var metadataDot: some View {
+        Text("·")
+            .foregroundStyle(.quaternary)
+    }
+
+    // MARK: - Floating Apple Notes Liquid Glass Dock
+
     private var floatingEditorDock: some View {
         HStack(spacing: 0) {
             #if canImport(UIKit)
             dockButton(
                 symbol: "textformat",
                 label: "格式面板",
-                highlighted: editorController.isFormatPanelOpen
+                activePill: editorController.isFormatPanelOpen
             ) {
                 editorController.toggleFormatPanel {
                     buildFormatInputView()
@@ -1432,20 +1440,21 @@ struct BlogEditorSheet: View {
                     Label("插入链接", systemImage: "link")
                 }
             } label: {
-                dockIconView(symbol: "paperclip", highlighted: false)
+                dockIconView(symbol: "paperclip", activePill: false)
             }
             .accessibilityLabel("插入媒体与代码块")
 
             Menu {
                 aiMenuContent
             } label: {
-                dockIconView(symbol: "sparkles", highlighted: AISettingsStore.shared.isConfigured)
+                dockIconView(symbol: "sparkles", activePill: false)
             }
             .accessibilityLabel("AI 写作助手")
 
             dockButton(symbol: "eye", label: "预览文章") {
                 openAnchoredPreview()
             }
+            .accessibilityIdentifier("blog-editor-preview")
 
             dockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘") {
                 editorController.dismissKeyboard()
@@ -1459,18 +1468,24 @@ struct BlogEditorSheet: View {
         .padding(.vertical, 6)
     }
 
-    private func dockButton(symbol: String, label: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
+    private func dockButton(symbol: String, label: String, activePill: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            dockIconView(symbol: symbol, highlighted: highlighted)
+            dockIconView(symbol: symbol, activePill: activePill)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private func dockIconView(symbol: String, highlighted: Bool) -> some View {
+    private func dockIconView(symbol: String, activePill: Bool) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 16.5, weight: highlighted ? .semibold : .medium))
-            .foregroundStyle(highlighted ? accent : .primary)
+            .font(.system(size: 16.5, weight: activePill ? .semibold : .medium))
+            .foregroundStyle(activePill ? Color.adaptiveOnAccent(colorScheme) : .primary)
+            .frame(width: 38, height: 34)
+            .background {
+                if activePill {
+                    Capsule().fill(Color.adaptiveAccent(colorScheme))
+                }
+            }
             .frame(maxWidth: .infinity)
             .frame(height: 44)
             .contentShape(Rectangle())
@@ -1575,324 +1590,6 @@ struct BlogEditorSheet: View {
         }
     }
 
-    // MARK: - Metadata, Tags & Cover Inspector
-
-    private var metadataInspectorPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("状态")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                stateChip("上架发表", value: .published)
-                stateChip("未发表草稿", value: .unpublished)
-                Spacer()
-                DatePicker("", selection: $date, displayedComponents: .date)
-                    .labelsHidden()
-                    .controlSize(.small)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    Text("分类")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    ForEach(suggestedCategories, id: \.self) { item in
-                        let active = category == item
-                        Button(item) {
-                            Haptics.selection()
-                            category = item
-                        }
-                        .font(.caption.weight(active ? .semibold : .regular))
-                        .foregroundStyle(active ? .white : .primary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(active ? Color.appAccent : Color.primary.opacity(0.06), in: Capsule())
-                        .buttonStyle(.plain)
-                    }
-                    TextField("自定义分类", text: $category)
-                        .font(.caption)
-                        .frame(width: 88)
-                        .textFieldStyle(.roundedBorder)
-                }
-            }
-
-            // Tags section
-            VStack(alignment: .leading, spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Text("标签")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-
-                        ForEach(tags, id: \.self) { tag in
-                            HStack(spacing: 3) {
-                                Text("#\(tag)")
-                                Button {
-                                    Haptics.selection()
-                                    tags.removeAll { $0 == tag }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .bold))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.appAccent.opacity(colorScheme == .dark ? 0.22 : 0.12), in: Capsule())
-                        }
-
-                        TextField("输入标签回车", text: $newTagInput)
-                            .font(.caption)
-                            .frame(width: 96)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { appendTagInput() }
-
-                        if !newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button("添加") { appendTagInput() }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(accent)
-                        }
-
-                        if AISettingsStore.shared.isConfigured && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button {
-                                runAIRecommendTags()
-                            } label: {
-                                Label("AI推荐", systemImage: "sparkles")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.appAccent.opacity(0.12), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                if !suggestedTags.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(suggestedTags.prefix(8), id: \.self) { candidate in
-                                Button("+ #\(candidate)") {
-                                    Haptics.selection()
-                                    tags = BlogPost.normalizeTags(tags + [candidate])
-                                }
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.05), in: Capsule())
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if post == nil {
-                HStack(spacing: 8) {
-                    Text("路径标识")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("英文 slug（留空自动生成）", text: $slug)
-                        .font(.caption.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-            }
-
-            HStack(spacing: 8) {
-                Text("封面")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                PhotosPicker(selection: $coverPickerItem, matching: .images) {
-                    Label("相册选图", systemImage: "photo")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    showsSitePhotoCoverPicker = true
-                } label: {
-                    Label("照片墙", systemImage: "square.grid.2x2")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                if coverSource != BlogPost.defaultImageSource && !coverSource.isEmpty {
-                    Button("恢复默认") {
-                        coverSource = BlogPost.defaultImageSource
-                        coverAlt = BlogPost.defaultImageAlt
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-        }
-        .padding(12)
-        .collectionSurface(radius: 14)
-    }
-
-    private func appendTagInput() {
-        let parsed = BlogPost.parseTags(newTagInput)
-        guard !parsed.isEmpty else { return }
-        Haptics.selection()
-        tags = BlogPost.normalizeTags(tags + parsed)
-        newTagInput = ""
-    }
-
-    private func stateChip(_ label: String, value: ContentStatusFilter) -> some View {
-        let selected = publishState == value
-        return Button {
-            Haptics.selection()
-            publishState = value
-        } label: {
-            Text(label)
-                .font(.caption.weight(selected ? .semibold : .medium))
-                .foregroundStyle(selected ? .white : .primary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(selected ? Color.appAccent : Color.primary.opacity(0.06), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Live Preview (With Caret Anchor Scroll) & Frontmatter Workspaces
-
-    private var livePreviewWorkspace: some View {
-        let preview = previewPost
-        let blocks = MarkdownBlock.parse(preview.body)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            if let cat = preview.category, !cat.isEmpty {
-                                Text(cat)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(accent)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3)
-                                    .background(Color.appAccent.opacity(colorScheme == .dark ? 0.22 : 0.10), in: Capsule())
-                            }
-                            Text(preview.date, format: .dateTime.year().month().day())
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Text("· 约 \(preview.estimatedReadingMinutes) 分钟")
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Text(preview.title).appContentTitle()
-
-                        if !preview.tags.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(preview.tags, id: \.self) { tag in
-                                        Text("#\(tag)")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(accent)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Color.appAccent.opacity(colorScheme == .dark ? 0.16 : 0.09), in: Capsule())
-                                    }
-                                }
-                            }
-                        }
-
-                        if !preview.description.isEmpty {
-                            Text(preview.description)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineSpacing(4)
-                        }
-                    }
-                    .id("preview-top")
-
-                    if preview.hasCustomCover, let url = preview.imageURL {
-                        Group {
-                            if url.isFileURL {
-                                LocalPhotoImage(url: url, maximumPixelSize: 1_600)
-                            } else if let local = offlineWebsite?.imageURL(for: url) {
-                                LocalPhotoImage(url: local, maximumPixelSize: 1_600)
-                            } else {
-                                AsyncImage(url: url) { phase in
-                                    if let image = phase.image { image.resizable().scaledToFill() }
-                                    else { Color.secondary.opacity(0.08) }
-                                }
-                            }
-                        }
-                        .frame(height: 200)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-
-                    Divider()
-
-                    if blocks.isEmpty {
-                        Text("暂无正文内容")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        MarkdownBlocks(preview.body, baseURL: preview.websiteURL)
-                            .lineSpacing(6)
-                    }
-
-                    Color.clear.frame(height: 1).id("preview-bottom")
-                }
-                .padding(16)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
-            .onAppear {
-                if let target = previewTargetBlockIndex, !blocks.isEmpty {
-                    let ratio = min(1.0, max(0.0, Double(target) / Double(max(1, bodyText.utf16.count))))
-                    let blockIndex = min(blocks.count - 1, max(0, Int(Double(blocks.count) * ratio)))
-                    if blockIndex > 0 {
-                        proxy.scrollTo("md-block-\(blockIndex)", anchor: .top)
-                    }
-                    previewTargetBlockIndex = nil
-                }
-            }
-        }
-    }
-
-    private var rawFrontmatterWorkspace: some View {
-        let rawMarkdown = previewPost.serializedMarkdown()
-        let highlighted = CodeSyntaxHighlighter.highlight(rawMarkdown, language: .yaml, scheme: colorScheme)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(previewPost.path)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(rawMarkdown.count) 字符")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
-                Text(highlighted)
-                    .font(.system(.footnote, design: .monospaced))
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .collectionSurface(radius: 16)
-            }
-            .padding(16)
-        }
-    }
-
     // MARK: - AI Operations
 
     private func runAIGenerateSummary() {
@@ -1935,7 +1632,6 @@ struct BlogEditorSheet: View {
             let parsed = BlogPost.parseTags(result)
             if !parsed.isEmpty {
                 tags = BlogPost.normalizeTags(tags + parsed)
-                showsMetadataInspector = true
             }
         }
     }
@@ -2012,11 +1708,10 @@ struct BlogEditorSheet: View {
     // MARK: - Actions & Draft Recovery
 
     private func openAnchoredPreview() {
+        Haptics.light()
+        previewFocusOffset = editorController.currentPreviewFocusOffset()
         editorController.dismissKeyboard()
-        previewTargetBlockIndex = editorController.cursorLocation
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-            mode = .preview
-        }
+        showsPreviewSheet = true
     }
 
     private func checkRecoveryDraftIfNeeded() {
@@ -2071,21 +1766,6 @@ struct BlogEditorSheet: View {
         dismiss()
     }
 
-    private func selectTemplate(_ template: BlogMarkdownTemplate) {
-        Haptics.selection()
-        let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matchesExistingPreset = BlogMarkdownTemplate.presets.contains {
-            $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedBody
-        }
-        if trimmedBody.isEmpty || matchesExistingPreset {
-            applyTemplate(template, replaceBody: true)
-        } else if !template.body.isEmpty {
-            pendingTemplate = template
-        } else {
-            selectedTemplateID = template.id
-        }
-    }
-
     private func applyTemplate(_ template: BlogMarkdownTemplate, replaceBody: Bool) {
         selectedTemplateID = template.id
         category = template.category
@@ -2132,12 +1812,8 @@ struct BlogEditorSheet: View {
             }
             let localURL = try library.storeBlogAttachment(jpeg: draft.jpeg)
             let markdownSnippet = "![文章配图](\(localURL.absoluteString))"
-            if mode == .write {
-                editorController.insertBlock(markdownSnippet)
-                if !bodyText.contains(localURL.absoluteString) {
-                    bodyText = bodyText.isEmpty ? markdownSnippet : (bodyText + "\n\n" + markdownSnippet)
-                }
-            } else {
+            editorController.insertBlock(markdownSnippet)
+            if !bodyText.contains(localURL.absoluteString) {
                 bodyText = bodyText.isEmpty ? markdownSnippet : (bodyText + "\n\n" + markdownSnippet)
             }
         } catch {
@@ -2147,7 +1823,6 @@ struct BlogEditorSheet: View {
 
     private func saveArticle() {
         Haptics.medium()
-        appendTagInput()
         do {
             let saved = try library.saveBlog(
                 title: title,
@@ -2169,6 +1844,604 @@ struct BlogEditorSheet: View {
             dismiss()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Dedicated longBlog-Style Editorial Preview Sheet
+
+@MainActor
+private struct BlogArticlePreviewSheet: View {
+    let post: BlogPost
+    let isDraft: Bool
+    let focusUTF16Offset: Int
+    private let blocks: [MarkdownBlock]
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var viewingCover = false
+    @State private var didAnchorScroll = false
+
+    init(post: BlogPost, isDraft: Bool, focusUTF16Offset: Int) {
+        self.post = post
+        self.isDraft = isDraft
+        self.focusUTF16Offset = focusUTF16Offset
+        self.blocks = MarkdownBlock.parse(post.body)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ArticleEditorialView(
+                        post: post,
+                        blocks: blocks,
+                        isDraft: isDraft,
+                        emptyBodyText: "暂无正文内容"
+                    ) {
+                        Haptics.light()
+                        viewingCover = true
+                    }
+                }
+                .onAppear {
+                    guard !didAnchorScroll else { return }
+                    didAnchorScroll = true
+                    if let targetID = MarkdownBlock.blockID(atUTF16Offset: focusUTF16Offset, in: blocks) {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 50_000_000)
+                            proxy.scrollTo("md-block-\(targetID)", anchor: UnitPoint(x: 0.5, y: 0.24))
+                        }
+                    }
+                }
+            }
+            .appPageBackground()
+            .appNavigationTitle("预览")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        Haptics.light()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    .accessibilityIdentifier("blog-preview-close")
+                    .accessibilityLabel("关闭预览")
+                }
+            }
+            .fullScreenCover(isPresented: $viewingCover) {
+                if let url = post.imageURL {
+                    MediaViewer(items: [MediaViewerItem(id: "preview-cover-\(post.id)", url: url)])
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Native Inset-Grouped Article Metadata Inspector Sheet
+
+@MainActor
+private struct BlogArticleInfoSheet: View {
+    @Binding var publishState: ContentStatusFilter
+    @Binding var category: String
+    @Binding var date: Date
+    @Binding var slug: String
+    @Binding var description: String
+    @Binding var tags: [String]
+    @Binding var coverSource: String
+    @Binding var coverAlt: String
+    @Binding var coverPickerItem: PhotosPickerItem?
+    @Binding var selectedTemplateID: String?
+
+    let isNewArticle: Bool
+    let title: String
+    let bodyText: String
+    let estimatedReadingMinutes: Int
+    let suggestedCategories: [String]
+    let existingTags: [String]
+    let sitePhotos: [WebsitePhoto]
+    let isImportingCover: Bool
+    let onApplyTemplate: (BlogMarkdownTemplate, Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.offlineWebsite) private var offlineWebsite
+
+    @State private var newTagInput = ""
+    @State private var showsSitePhotoPicker = false
+    @State private var viewingCover = false
+    @State private var pendingTemplate: BlogMarkdownTemplate?
+    @State private var activeAIRequest: AIWritingRequest?
+    @State private var showsAISettings = false
+
+    private var accent: Color { Color.adaptiveAccent(colorScheme) }
+    private var onAccent: Color { Color.adaptiveOnAccent(colorScheme) }
+
+    private var hasBody: Bool {
+        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasSummary: Bool {
+        !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasCustomCover: Bool {
+        let trimmed = coverSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.lowercased() != BlogPost.defaultImageSource
+    }
+
+    private var coverURL: URL? {
+        let trimmed = coverSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("file://"), let local = URL(string: trimmed) {
+            return local
+        }
+        return URL(string: trimmed, relativeTo: GitHubRepository.websiteURL)
+            .map { WebsiteMedia.currentURL($0.absoluteURL) }
+    }
+
+    private var suggestedTags: [String] {
+        let lowerActive = Set(tags.map { $0.lowercased() })
+        return BlogPost.normalizeTags(existingTags + ["SwiftUI", "Linux", "Math", "AI", "笔记"])
+            .filter { !lowerActive.contains($0.lowercased()) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                publishingSection
+                summarySection
+                tagsSection
+                coverSection
+                if isNewArticle {
+                    templatesSection
+                }
+            }
+            .formStyle(.grouped)
+            .appNavigationTitle("文章信息")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        appendTagInput()
+                        Haptics.light()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(accent)
+                    .accessibilityIdentifier("blog-info-done")
+                }
+            }
+            .onDisappear {
+                appendTagInput()
+            }
+            .sheet(isPresented: $showsSitePhotoPicker) {
+                SitePhotoPicker(photos: sitePhotos, limit: 1) { chosen in
+                    if let first = chosen.first {
+                        coverSource = first.src
+                        if let alt = first.alt, !alt.isEmpty {
+                            coverAlt = alt
+                        }
+                    }
+                }
+            }
+            .sheet(item: $activeAIRequest) { request in
+                AIResultSheet(request: request)
+            }
+            .sheet(isPresented: $showsAISettings) {
+                NavigationStack {
+                    AISettingsScreen(isPresentedInSheet: true)
+                }
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+            }
+            .fullScreenCover(isPresented: $viewingCover) {
+                if let url = coverURL {
+                    MediaViewer(items: [MediaViewerItem(id: "info-cover", url: url)])
+                }
+            }
+            .confirmationDialog(
+                "套用「\(pendingTemplate?.name ?? "")」模板",
+                isPresented: Binding(get: { pendingTemplate != nil }, set: { if !$0 { pendingTemplate = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let template = pendingTemplate {
+                    Button("追加到当前正文末尾") {
+                        onApplyTemplate(template, false)
+                        pendingTemplate = nil
+                        dismiss()
+                    }
+                    Button("替换当前正文", role: .destructive) {
+                        onApplyTemplate(template, true)
+                        pendingTemplate = nil
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) { pendingTemplate = nil }
+            }
+        }
+    }
+
+    // MARK: - Grouped Sections
+
+    private var publishingSection: some View {
+        Section {
+            Picker("发布状态", selection: $publishState) {
+                Text("已发表").tag(ContentStatusFilter.published)
+                Text("未发表").tag(ContentStatusFilter.unpublished)
+            }
+            .pickerStyle(.segmented)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+
+            DatePicker("发布日期", selection: $date, displayedComponents: .date)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("分类")
+                    Spacer(minLength: 12)
+                    TextField("输入或选择分类", text: $category)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                }
+
+                EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
+                    ForEach(suggestedCategories, id: \.self) { item in
+                        let active = category == item
+                        Button(item) {
+                            Haptics.selection()
+                            category = item
+                        }
+                        .font(.caption.weight(active ? .semibold : .medium))
+                        .foregroundStyle(active ? onAccent : .primary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            active ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                            in: Capsule()
+                        )
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+
+            if isNewArticle {
+                HStack {
+                    Text("路径标识")
+                    Spacer(minLength: 12)
+                    TextField("英文 slug（留空自动生成）", text: $slug)
+                        .font(.subheadline.monospaced())
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+            }
+
+            LabeledContent("篇幅估算") {
+                Text("\(bodyText.count) 字符 · 约 \(estimatedReadingMinutes) 分钟")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("发布与归类")
+        } footer: {
+            Text(publishState == .published
+                 ? "保存后将加入发布队列，可在首页一键推送至线上网站。"
+                 : "保存为本地未发表草稿，随时可在博客列表继续编辑或上架。")
+        }
+    }
+
+    private var summarySection: some View {
+        Section {
+            TextField("输入文章摘要，将展示于列表卡片与文章导语中…", text: $description, axis: .vertical)
+                .lineLimit(3...6)
+                .font(.subheadline)
+
+            if AISettingsStore.shared.isConfigured {
+                Button {
+                    runGenerateSummary()
+                } label: {
+                    Label("AI 生成文章摘要", systemImage: "sparkles")
+                }
+                .disabled(!hasBody)
+
+                if hasSummary {
+                    Button {
+                        runPolishSummary()
+                    } label: {
+                        Label("AI 润色当前摘要", systemImage: "wand.and.sparkles")
+                    }
+                }
+            } else {
+                Button {
+                    showsAISettings = true
+                } label: {
+                    Label("配置 AI 写作助手以自动生成摘要…", systemImage: "sparkles")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("摘要")
+        }
+    }
+
+    private var tagsSection: some View {
+        Section {
+            if !tags.isEmpty {
+                EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
+                    ForEach(tags, id: \.self) { tag in
+                        HStack(spacing: 4) {
+                            Text("#\(tag)")
+                            Button {
+                                Haptics.selection()
+                                tags.removeAll { $0 == tag }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("移除标签 \(tag)")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(onAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(accent, in: Capsule())
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            HStack(spacing: 10) {
+                TextField("输入新标签，回车或逗号分隔", text: $newTagInput)
+                    .submitLabel(.done)
+                    .onSubmit { appendTagInput() }
+
+                if !newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("添加") { appendTagInput() }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(accent)
+                        .buttonStyle(.plain)
+                }
+            }
+
+            if !suggestedTags.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("历史与常用标签")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    EditorialFlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(suggestedTags.prefix(12), id: \.self) { candidate in
+                            Button("+ #\(candidate)") {
+                                Haptics.selection()
+                                tags = BlogPost.normalizeTags(tags + [candidate])
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                                in: Capsule()
+                            )
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            if AISettingsStore.shared.isConfigured {
+                Button {
+                    runRecommendTags()
+                } label: {
+                    Label("AI 智能推荐标签", systemImage: "sparkles")
+                }
+                .disabled(!hasBody && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } header: {
+            Text("标签")
+        }
+    }
+
+    private var coverSection: some View {
+        Section {
+            if isImportingCover {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在处理封面图片…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if hasCustomCover, let url = coverURL {
+                let local = url.isFileURL ? url : offlineWebsite?.imageURL(for: url)
+                if let local, local.pathExtension.lowercased() == "svg" {
+                    DirectorySVG(url: local) { Color.clear }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 168)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                } else {
+                    Button {
+                        Haptics.light()
+                        viewingCover = true
+                    } label: {
+                        Group {
+                            if let local {
+                                LocalPhotoImage(url: local, maximumPixelSize: 1_200)
+                            } else {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Color.primary.opacity(0.05)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 168)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(
+                                    colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
+                                    lineWidth: 0.75
+                                )
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                    .accessibilityLabel("预览封面图片")
+                    .accessibilityHint("轻点全屏查看")
+                }
+
+                TextField("封面描述（Alt，可选）", text: $coverAlt)
+                    .font(.subheadline)
+            }
+
+            PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                Label(hasCustomCover ? "从相册更换封面" : "从相册选择封面", systemImage: "photo.on.rectangle")
+            }
+
+            Button {
+                showsSitePhotoPicker = true
+            } label: {
+                Label("从照片墙选择封面", systemImage: "square.grid.2x2")
+            }
+
+            if hasCustomCover {
+                Button(role: .destructive) {
+                    Haptics.selection()
+                    coverSource = BlogPost.defaultImageSource
+                    coverAlt = BlogPost.defaultImageAlt
+                } label: {
+                    Label("移除封面图片", systemImage: "trash")
+                }
+            }
+        } header: {
+            Text("封面图片")
+        }
+    }
+
+    private var templatesSection: some View {
+        Section {
+            ForEach(BlogMarkdownTemplate.presets) { template in
+                let isSelected = selectedTemplateID == template.id
+                Button {
+                    selectTemplate(template)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: template.symbol)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(isSelected ? accent : .secondary)
+                            .frame(width: 24)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(template.name)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Text(templateSubtitle(template))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(accent)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("起始模板")
+        } footer: {
+            Text("选择模板快速填充文章结构与推荐分类；若已写正文，可选择追加或替换。")
+        }
+    }
+
+    private func templateSubtitle(_ template: BlogMarkdownTemplate) -> String {
+        if template.defaultTags.isEmpty {
+            return template.category
+        }
+        return "\(template.category) · " + template.defaultTags.map { "#\($0)" }.joined(separator: " ")
+    }
+
+    // MARK: - Inspector Helpers
+
+    private func appendTagInput() {
+        let parsed = BlogPost.parseTags(newTagInput)
+        guard !parsed.isEmpty else { return }
+        Haptics.selection()
+        tags = BlogPost.normalizeTags(tags + parsed)
+        newTagInput = ""
+    }
+
+    private func selectTemplate(_ template: BlogMarkdownTemplate) {
+        Haptics.selection()
+        let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchesExistingPreset = BlogMarkdownTemplate.presets.contains {
+            $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedBody
+        }
+        if trimmedBody.isEmpty || matchesExistingPreset {
+            onApplyTemplate(template, true)
+            dismiss()
+        } else if !template.body.isEmpty {
+            pendingTemplate = template
+        } else {
+            selectedTemplateID = template.id
+        }
+    }
+
+    private func runGenerateSummary() {
+        let prompt = AIWritingPrompts.blogSummary(title: title, body: bodyText)
+        activeAIRequest = AIWritingRequest(
+            title: "生成文章摘要",
+            applyTitle: "填入摘要",
+            system: AIWritingPrompts.blogSystem,
+            prompt: prompt
+        ) { result in
+            description = result
+        }
+    }
+
+    private func runPolishSummary() {
+        let prompt = AIWritingPrompts.blogPolishSummary(title: title, summary: description)
+        activeAIRequest = AIWritingRequest(
+            title: "润色文章摘要",
+            applyTitle: "替换摘要",
+            system: AIWritingPrompts.blogSystem,
+            prompt: prompt
+        ) { result in
+            description = result
+        }
+    }
+
+    private func runRecommendTags() {
+        let prompt = AIWritingPrompts.blogRecommendTags(
+            title: title,
+            category: category,
+            body: bodyText,
+            existingTags: existingTags
+        )
+        activeAIRequest = AIWritingRequest(
+            title: "智能推荐标签",
+            applyTitle: "加入标签",
+            system: AIWritingPrompts.blogSystem,
+            prompt: prompt
+        ) { result in
+            let parsed = BlogPost.parseTags(result)
+            if !parsed.isEmpty {
+                tags = BlogPost.normalizeTags(tags + parsed)
+            }
         }
     }
 }

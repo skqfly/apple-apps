@@ -2303,8 +2303,9 @@ private struct BlogArticleInfoSheet: View {
                     .font(.subheadline)
             }
 
+            let coverButtonTitle = hasCustomCover ? "从相册更换封面" : "从相册选择封面"
             PhotosPicker(selection: $coverPickerItem, matching: .images) {
-                Label(hasCustomCover ? "从相册更换封面" : "从相册选择封面", systemImage: "photo.on.rectangle")
+                Label(coverButtonTitle, systemImage: "photo.on.rectangle")
             }
 
             Button {

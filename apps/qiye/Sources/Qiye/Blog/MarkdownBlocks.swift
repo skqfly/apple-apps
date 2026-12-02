@@ -676,6 +676,35 @@ private struct MarkdownTable: View {
         col < alignments.count ? alignments[col] : .leading
     }
 
+    private func parsedCell(_ cell: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        return (try? AttributedString(markdown: cell, options: options, baseURL: baseURL))
+            ?? AttributedString(cell)
+    }
+
+    private func cellView(
+        _ cell: String,
+        isHeader: Bool,
+        align: ColumnAlignment,
+        headerBg: Color
+    ) -> some View {
+        let textColor: Color = isHeader
+            ? .primary
+            : Color.primary.opacity(colorScheme == .dark ? 0.88 : 0.86)
+        let font: Font = isHeader ? .subheadline.weight(.semibold) : .callout
+        return Text(parsedCell(cell))
+            .font(font)
+            .foregroundStyle(textColor)
+            .multilineTextAlignment(align.textAlignment)
+            .lineSpacing(3)
+            .padding(.horizontal, 13)
+            .padding(.vertical, isHeader ? 10 : 9)
+            .frame(minWidth: 96, maxWidth: 280, alignment: align.frameAlignment)
+            .background(isHeader ? headerBg : Color.clear)
+    }
+
     var body: some View {
         let table = parsed
         let headerBg = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
@@ -687,19 +716,7 @@ private struct MarkdownTable: View {
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { colIndex, cell in
                             let align = cellAlignment(at: colIndex, alignments: table.alignments)
-                            Text((try? AttributedString(
-                                markdown: cell,
-                                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace),
-                                baseURL: baseURL
-                            )) ?? AttributedString(cell))
-                                .font(rowIndex == 0 ? .subheadline.weight(.semibold) : .callout)
-                                .foregroundStyle(rowIndex == 0 ? .primary : .primary.opacity(colorScheme == .dark ? 0.88 : 0.86))
-                                .multilineTextAlignment(align.textAlignment)
-                                .lineSpacing(3)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, rowIndex == 0 ? 10 : 9)
-                                .frame(minWidth: 96, maxWidth: 280, alignment: align.frameAlignment)
-                                .background(rowIndex == 0 ? headerBg : Color.clear)
+                            cellView(cell, isHeader: rowIndex == 0, align: align, headerBg: headerBg)
                         }
                     }
 

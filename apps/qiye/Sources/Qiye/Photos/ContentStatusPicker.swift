@@ -6,6 +6,7 @@ struct ContentStatusPicker: View {
     let counts: [ContentStatusFilter: Int]
     var titleOverrides: [ContentStatusFilter: String] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
@@ -25,22 +26,25 @@ struct ContentStatusPicker: View {
         HStack(spacing: 8) {
             ForEach(categories) { status in
                 let selected = selection == status
+                let title = titleOverrides[status] ?? status.title
+                let count = counts[status, default: 0]
                 Button {
                     Haptics.selection()
                     withAnimation(reduceMotion ? nil : CollectionStyle.spring) { selection = status }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(titleOverrides[status] ?? status.title)
+                        Text(title)
                             .font(.subheadline.weight(selected ? .semibold : .medium))
-                        Text("\(counts[status, default: 0])")
+                        Text("\(count)")
                             .font(.caption2.weight(.semibold).monospacedDigit())
-                            .opacity(selected ? 0.88 : 0.62)
+                            .opacity(selected ? 0.78 : 0.62)
                     }
+                    .foregroundStyle(selected ? Color.adaptiveOnAccent(colorScheme) : Color.primary)
                     .padding(.horizontal, 4)
                 }
                 .nativeFilterCapsuleStyle(isSelected: selected)
                 .frame(minHeight: ButtonMetrics.minimumHitSide)
-                .accessibilityLabel("\(titleOverrides[status] ?? status.title)，\(counts[status, default: 0]) 项")
+                .accessibilityLabel("\(title)，\(count) 项")
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
                 .accessibilityIdentifier("content-status-\(status.rawValue)")
             }

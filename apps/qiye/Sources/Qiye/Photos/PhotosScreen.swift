@@ -14,7 +14,8 @@ struct PhotosScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
-    @State private var status: ContentStatusFilter = ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") ? .unpublished : .published
+    @AppStorage("photos.wallLayout") private var wallLayoutRaw: String = PhotoWallLayout.standard.rawValue
+    @State private var statusFilter: PhotoStatusFilter = ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") ? .unpublished : .all
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var gallery: PhotoGallery?
     @State private var scrollPhotoID: String?
@@ -27,51 +28,161 @@ struct PhotosScreen: View {
     @State private var selectedPhotoIDs: Set<String> = []
     @Namespace private var photoZoom
 
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 250 : 150), spacing: 12)]
+    private var layout: PhotoWallLayout {
+        PhotoWallLayout(rawValue: wallLayoutRaw) ?? .standard
     }
 
-    private var visiblePhotos: [WebsitePhoto] { library.photos(in: status) }
-    private var isBusy: Bool { store.isImporting || store.isDeleting || isMovingDrafts }
-    private var usesFixture: Bool { ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") }
-    private var counts: [ContentStatusFilter: Int] {
-        [
-            .published: library.photos(in: .published).count,
-            .unpublished: library.photos(in: .unpublished).count + store.drafts.count
-        ]
+    private var usesFixture: Bool {
+        ProcessInfo.processInfo.arguments.contains("--uitest-long-photo")
+    }
+
+    private var isBusy: Bool {
+        store.isImporting || store.isDeleting || isMovingDrafts
+    }
+
+    private var publishedPhotos: [WebsitePhoto] {
+        library.photos(in: .published)
+    }
+
+    private var unpublishedPhotos: [WebsitePhoto] {
+        library.photos(in: .unpublished)
+    }
+
+    private var publishedCount: Int { publishedPhotos.count }
+    private var unpublishedCount: Int { unpublishedPhotos.count + store.drafts.count }
+    private var allCount: Int { publishedCount + unpublishedCount }
+
+    private var currentFilterCount: Int {
+        switch statusFilter {
+        case .all: return allCount
+        case .published: return publishedCount
+        case .unpublished: return unpublishedCount
+        }
+    }
+
+    private var displayedWebsitePhotos: [WebsitePhoto] {
+        switch statusFilter {
+        case .all: return unpublishedPhotos + publishedPhotos
+        case .published: return publishedPhotos
+        case .unpublished: return unpublishedPhotos
+        }
+    }
+
+    private var displayedDrafts: [PhotoDraft] {
+        switch statusFilter {
+        case .all, .unpublished: return store.drafts
+        case .published: return []
+        }
+    }
+
+    private var wallSections: [PhotoWallSection] {
+        buildSections(photos: displayedWebsitePhotos, drafts: displayedDrafts)
+    }
+
+    private var orderedWebsitePhotos: [WebsitePhoto] {
+        wallSections.flatMap(\.items).compactMap { item in
+            if case .website(let photo) = item { return photo }
+            return nil
+        }
+    }
+
+    private var orderedDrafts: [PhotoDraft] {
+        wallSections.flatMap(\.items).compactMap { item in
+            if case .draft(let draft) = item { return draft }
+            return nil
+        }
     }
 
     private var selectedPhotos: [WebsitePhoto] {
-        visiblePhotos.filter { selectedPhotoIDs.contains($0.id) }
+        orderedWebsitePhotos.filter { selectedPhotoIDs.contains($0.id) }
+    }
+
+    private var selectedPublishedPhotos: [WebsitePhoto] {
+        selectedPhotos.filter { library.stateOfPhoto($0.id) == .published }
+    }
+
+    private var selectedUnpublishedPhotos: [WebsitePhoto] {
+        selectedPhotos.filter { library.stateOfPhoto($0.id) == .unpublished }
+    }
+
+    private var gridSpacing: CGFloat {
+        layout == .standard ? 2 : 10
+    }
+
+    private var gridHorizontalInset: CGFloat {
+        layout == .standard ? 2 : AppPageLayout.horizontalInset
+    }
+
+    private var tileCornerRadius: CGFloat {
+        layout == .standard ? 2 : 10
+    }
+
+    private var tileAspectRatio: CGFloat {
+        layout == .standard ? 1.0 : 0.82
+    }
+
+    private var gridColumns: [GridItem] {
+        let count: Int
+        switch layout {
+        case .standard:
+            count = dynamicTypeSize.isAccessibilitySize ? 2 : 3
+        case .gallery:
+            count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        }
+        return Array(
+            repeating: GridItem(.flexible(), spacing: gridSpacing),
+            count: count
+        )
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                if !isSelecting {
-                    ContentStatusPicker(
-                        selection: $status,
-                        categories: [.published, .unpublished],
-                        counts: counts,
-                        titleOverrides: [.unpublished: "已下架"]
-                    )
-                    .zIndex(1)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !isSelecting && statusFilter != .all {
+                        activeFilterBar
+                    }
+
+                    if let progress = pending.publishProgress {
+                        PublishProgressBanner(progress: progress)
+                            .padding(.horizontal, AppPageLayout.horizontalInset)
+                            .padding(.vertical, 6)
+                    }
+
+                    if let error = store.error {
+                        errorNotice(error)
+                            .padding(.horizontal, AppPageLayout.horizontalInset)
+                            .padding(.vertical, 6)
+                    }
+
+                    if isBusy {
+                        importingNotice
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+
+                    photoWallContent
                 }
-
-                if let error = store.error {
-                    Label(error, systemImage: "wifi.exclamationmark")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-
-                if isBusy { ProgressView("正在保存照片…") }
-
-                photoGrid
+                .padding(.top, 2)
+                .padding(.bottom, isSelecting ? 28 : 24)
+                .onDrop(of: [.text], delegate: PhotoReorderDrop(
+                    destinationID: nil,
+                    draggingID: $draggingPhotoID,
+                    hoveredID: $hoveredPhotoID,
+                    library: library
+                ))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: displayedWebsitePhotos.map(\.id))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: layout)
             }
-            .padding(.horizontal, AppPageLayout.horizontalInset)
-            .padding(.top, AppPageLayout.topInset)
-            .padding(.bottom, 24)
+            .onChange(of: scrollPhotoID) { _, id in
+                guard let id else { return }
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
         }
-        .scrollPosition(id: $scrollPhotoID, anchor: .center)
         .appPageBackground()
         .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
         .navigationBarTitleDisplayMode(isSelecting ? .inline : .large)
@@ -84,7 +195,9 @@ struct PhotosScreen: View {
             let failures = await moveDraftsToLibrary()
             if !failures.isEmpty { report(failures.joined(separator: "\n")) }
         }
-        .onChange(of: store.photos) { _, photos in library.syncPhotos(photos, authoritative: store.hasRemoteSnapshot) }
+        .onChange(of: store.photos) { _, photos in
+            library.syncPhotos(photos, authoritative: store.hasRemoteSnapshot)
+        }
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await importPhotos(items) }
@@ -94,34 +207,39 @@ struct PhotosScreen: View {
         } message: { Text(importMessage ?? "") }
         .fullScreenCover(item: $gallery) { gallery in
             PhotoDetailScreen(
-                selection: gallery.selection, store: store, repository: repository, pending: pending,
-                library: library, canPublish: canPublish,
-                photos: gallery.photos, drafts: gallery.drafts, zoomNamespace: photoZoom,
+                selection: gallery.selection,
+                store: store,
+                repository: repository,
+                pending: pending,
+                library: library,
+                canPublish: canPublish,
+                photos: gallery.photos,
+                drafts: gallery.drafts,
+                zoomNamespace: photoZoom,
                 onPhotoChange: { id in
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { scrollPhotoID = id }
+                    scrollPhotoID = id
                 }
             )
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 HStack {
-                    Spacer()
+                    Spacer(minLength: 0)
                     batchBar
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 16)
                 .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: isSelecting)
-        .onChange(of: status) { _, _ in
-            exitSelection()
+        .onChange(of: statusFilter) { _, _ in
+            if isSelecting { exitSelection() }
         }
     }
 
-    // MARK: - Official iOS 26 / 27 Navigation Bar Actions
+    // MARK: - Top Toolbar (iOS 26 Liquid Glass Capsule)
 
     @ToolbarContentBuilder
     private var topBarToolbar: some ToolbarContent {
@@ -132,17 +250,19 @@ struct PhotosScreen: View {
                 } label: {
                     ToolbarActionIcon("取消选择", systemImage: "xmark")
                 }
+                .accessibilityLabel("取消选择")
             }
 
             ToolbarItem(placement: .topBarTrailing) {
-                let allSelected = !visiblePhotos.isEmpty && selectedPhotoIDs.count == visiblePhotos.count
+                let selectable = displayedWebsitePhotos
+                let allSelected = !selectable.isEmpty && selectedPhotoIDs.count == selectable.count
                 Button {
                     Haptics.selection()
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                         if allSelected {
                             selectedPhotoIDs.removeAll()
                         } else {
-                            selectedPhotoIDs = Set(visiblePhotos.map(\.id))
+                            selectedPhotoIDs = Set(selectable.map(\.id))
                         }
                     }
                 } label: {
@@ -151,14 +271,71 @@ struct PhotosScreen: View {
                         systemImage: allSelected ? "minus.square" : "checkmark.square"
                     )
                 }
+                .accessibilityLabel(allSelected ? "全部不选" : "全选")
             }
         } else {
-            // Unified iOS 26/27 dual-icon Liquid Glass capsule (Select + Add)
             ToolbarItemGroup(placement: .topBarTrailing) {
+                filterLayoutMenu
                 selectButton
                 addButton
             }
         }
+    }
+
+    private var filterLayoutMenu: some View {
+        Menu {
+            Section("筛选状态") {
+                statusMenuButton(.all, count: allCount)
+                statusMenuButton(.published, count: publishedCount)
+                statusMenuButton(.unpublished, count: unpublishedCount)
+            }
+
+            Section("视图布局") {
+                layoutMenuButton(.standard)
+                layoutMenuButton(.gallery)
+            }
+        } label: {
+            ToolbarActionIcon(
+                "筛选与视图",
+                systemImage: statusFilter == .all
+                    ? "line.3.horizontal.decrease"
+                    : "line.3.horizontal.decrease.circle.fill"
+            )
+        }
+        .accessibilityLabel(statusFilter == .all ? "筛选与视图" : "已筛选：\(statusFilter.title)")
+        .accessibilityIdentifier("photo-filter-menu")
+    }
+
+    private func statusMenuButton(_ option: PhotoStatusFilter, count: Int) -> some View {
+        let isSelected = statusFilter == option
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                statusFilter = option
+            }
+        } label: {
+            Label(
+                "\(option.title)（\(count)）",
+                systemImage: isSelected ? "checkmark" : option.systemImage
+            )
+        }
+        .accessibilityIdentifier("content-status-\(option.rawValue)")
+    }
+
+    private func layoutMenuButton(_ option: PhotoWallLayout) -> some View {
+        let isSelected = layout == option
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                wallLayoutRaw = option.rawValue
+            }
+        } label: {
+            Label(
+                option.title,
+                systemImage: isSelected ? "checkmark" : option.systemImage
+            )
+        }
+        .accessibilityIdentifier("photo-layout-\(option.rawValue)")
     }
 
     private var selectButton: some View {
@@ -168,7 +345,7 @@ struct PhotosScreen: View {
         } label: {
             ToolbarActionIcon("选择照片", systemImage: "checkmark.circle")
         }
-        .disabled(visiblePhotos.isEmpty || isBusy)
+        .disabled(displayedWebsitePhotos.isEmpty || isBusy)
         .accessibilityLabel("选择照片")
         .accessibilityIdentifier("photo-select-button")
     }
@@ -180,52 +357,256 @@ struct PhotosScreen: View {
         .disabled(isBusy)
         .accessibilityLabel("添加照片")
         .accessibilityIdentifier("photo-add-button")
-        .accessibilityHint("保存到已下架，预览后可发表")
+        .accessibilityHint("导入到未发表，预览后可发表")
     }
 
-    // MARK: - Photo Grid
+    // MARK: - Minimal Active Filter Bar & Inline Notices
+
+    private var activeFilterBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: statusFilter.systemImage)
+                    .font(.caption2.weight(.semibold))
+                Text(statusFilter.title)
+                    .font(.footnote.weight(.semibold))
+                Text("\(currentFilterCount)")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .opacity(0.74)
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = .all
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .opacity(0.78)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除筛选")
+                .accessibilityIdentifier("photo-clear-filter")
+            }
+            .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+            .padding(.leading, 12)
+            .padding(.trailing, 9)
+            .padding(.vertical, 6)
+            .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, AppPageLayout.horizontalInset)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("photo-active-filter-bar")
+    }
+
+    private func errorNotice(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .collectionSurface(radius: 12)
+    }
+
+    private var importingNotice: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text("正在保存照片…")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .liquidGlassCapsule(interactive: false)
+    }
+
+    // MARK: - Museum-Grade Photo Wall Grid
 
     @ViewBuilder
-    private var photoGrid: some View {
-        if store.isLoading && visiblePhotos.isEmpty && status == .published {
-            ProgressView("正在读取网站照片…").frame(maxWidth: .infinity).padding(.vertical, 50)
-        } else if visiblePhotos.isEmpty && (status != .unpublished || store.drafts.isEmpty) {
-            ContentUnavailableView(
-                "暂无\(status.title)照片", systemImage: status == .deleted ? "trash" : "photo.on.rectangle",
-                description: Text(status == .deleted ? "删除的照片会保留在回收站中。" : "点右上角添加照片，或下拉刷新。")
-            )
+    private var photoWallContent: some View {
+        let sections = wallSections
+        if store.isLoading && sections.isEmpty && statusFilter != .unpublished {
+            ProgressView("正在读取网站照片…")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 64)
+        } else if sections.isEmpty {
+            emptyStateView
+                .padding(.top, 36)
+                .padding(.horizontal, AppPageLayout.horizontalInset)
         } else {
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(visiblePhotos) { photo in
-                    photoCell(photo)
-                        .id(PhotoSelection.website(photo).id)
-                }
-                if status == .unpublished {
-                    ForEach(store.drafts) { draft in
-                        Button { open(.local(draft)) } label: {
-                            photoTile { LocalPhotoImage(url: store.fileURL(for: draft, thumbnail: true), fallbackURL: store.fileURL(for: draft, thumbnail: false)) }
-                                .collectionZoomSource(id: PhotoSelection.local(draft).id, namespace: photoZoom)
-                        }
-                        .buttonStyle(CollectionPressStyle())
-                        .accessibilityIdentifier("photo-draft-\(draft.id.uuidString)")
-                        .accessibilityLabel(draft.title.isEmpty ? "未发表照片" : draft.title)
-                        .accessibilityHint("在 App 内查看大图")
-                        .id(PhotoSelection.local(draft).id)
+            ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+                sectionHeader(title: section.title, count: section.items.count)
+                    .padding(.top, index == 0 ? 4 : 20)
+
+                LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
+                    ForEach(section.items) { item in
+                        wallItemCell(item)
+                            .id(item.id)
                     }
                 }
+                .padding(.horizontal, gridHorizontalInset)
             }
-            .scrollTargetLayout()
-            .onDrop(of: [.text], delegate: PhotoReorderDrop(
-                destinationID: nil, draggingID: $draggingPhotoID,
-                hoveredID: $hoveredPhotoID, library: library
-            ))
-            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: visiblePhotos.map(\.id))
+
+            libraryFooter
         }
     }
 
+    private func sectionHeader(title: String, count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Text("\(count) 张")
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, AppPageLayout.horizontalInset)
+        .padding(.bottom, layout == .standard ? 8 : 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var emptyStateView: some View {
+        let title: String
+        let symbol: String
+        let description: String
+
+        switch statusFilter {
+        case .all:
+            title = "暂无照片"
+            symbol = "photo.on.rectangle.angled"
+            description = "点右上角 + 从系统相册导入照片，或下拉刷新。"
+        case .published:
+            title = "暂无已发表照片"
+            symbol = "photo.on.rectangle"
+            description = "可在“全部”或“未发表”中选择照片发表到网站。"
+        case .unpublished:
+            title = "暂无未发表照片"
+            symbol = "eye.slash"
+            description = "点右上角 + 从系统相册导入新照片。"
+        }
+
+        return ContentUnavailableView {
+            Label(title, systemImage: symbol)
+        } description: {
+            Text(description)
+        } actions: {
+            if statusFilter != .all && allCount > 0 {
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = .all
+                    }
+                } label: {
+                    Text("查看全部照片")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+                }
+                .buttonStyle(CollectionPressStyle())
+            }
+        }
+    }
+
+    private var libraryFooter: some View {
+        VStack(spacing: 4) {
+            Text(footerSummaryText)
+                .font(.footnote.weight(.medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+            if pending.pendingChange(forContentKey: "photo-order") != nil {
+                Text("照片顺序已调整 · 前往首页同步")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+    }
+
+    private var footerSummaryText: String {
+        switch statusFilter {
+        case .all:
+            if unpublishedCount > 0 && publishedCount > 0 {
+                return "共 \(allCount) 张照片 · \(publishedCount) 张已发表 · \(unpublishedCount) 张未发表"
+            }
+            return "共 \(allCount) 张照片"
+        case .published:
+            return "共 \(publishedCount) 张已发表照片"
+        case .unpublished:
+            return "共 \(unpublishedCount) 张未发表照片"
+        }
+    }
+
+    // MARK: - Cells & Thumbnails
+
+    @ViewBuilder
+    private func wallItemCell(_ item: PhotoWallItem) -> some View {
+        switch item {
+        case .website(let photo):
+            if isSelecting {
+                selectableCell(photo)
+            } else {
+                draggableCell(photo)
+            }
+        case .draft(let draft):
+            draftCell(draft)
+        }
+    }
+
+    private func draftCell(_ draft: PhotoDraft) -> some View {
+        Button {
+            if !isSelecting { open(.local(draft)) }
+        } label: {
+            photoTile {
+                LocalPhotoImage(
+                    url: store.fileURL(for: draft, thumbnail: true),
+                    fallbackURL: store.fileURL(for: draft, thumbnail: false)
+                )
+            }
+            .overlay(alignment: .topTrailing) {
+                if !isSelecting {
+                    translucentCornerBadge {
+                        if layout == .standard {
+                            Image(systemName: "eye.slash.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        } else {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "eye.slash.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text("未发表")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                        }
+                    }
+                }
+            }
+            .collectionZoomSource(id: PhotoSelection.local(draft).id, namespace: photoZoom)
+            .opacity(isSelecting ? 0.55 : 1.0)
+        }
+        .buttonStyle(CollectionPressStyle())
+        .accessibilityIdentifier("photo-draft-\(draft.id.uuidString)")
+        .accessibilityLabel(draft.title.isEmpty ? "未发表照片" : draft.title)
+        .accessibilityHint("在 App 内查看大图")
+    }
+
     private func photoTile<Content: View>(@ViewBuilder image: @escaping () -> Content) -> some View {
-        Color.clear
-            .aspectRatio(0.76, contentMode: .fit)
+        let radius = tileCornerRadius
+        return Color.clear
+            .aspectRatio(tileAspectRatio, contentMode: .fit)
             .overlay {
                 GeometryReader { geometry in
                     image()
@@ -235,69 +616,139 @@ struct PhotosScreen: View {
                 }
                 .allowsHitTesting(false)
             }
-            .background(.quaternary)
-            .clipShape(.rect(cornerRadius: 16))
+            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
+                if layout == .gallery {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
+                            lineWidth: 0.5
+                        )
+                        .allowsHitTesting(false)
+                }
             }
             .contentShape(.rect)
     }
 
+    @ViewBuilder
     private func photoImage(_ photo: WebsitePhoto) -> some View {
         if let local = library.localPreviewURL(for: photo.id) {
-            return AnyView(LocalPhotoImage(url: local))
+            LocalPhotoImage(url: local)
+        } else if photo.preview.isFileURL {
+            LocalPhotoImage(url: photo.preview)
+        } else {
+            RemotePhotoImage(url: photo.preview, allowsRetry: false, bundledPreviewID: store.bundledPreviewID(for: photo))
         }
-        if photo.preview.isFileURL {
-            return AnyView(LocalPhotoImage(url: photo.preview))
-        }
-        return AnyView(RemotePhotoImage(url: photo.preview, allowsRetry: false, bundledPreviewID: store.bundledPreviewID(for: photo)))
     }
 
     @ViewBuilder
-    private func photoCell(_ photo: WebsitePhoto) -> some View {
-        if isSelecting {
-            selectableCell(photo)
-        } else {
-            draggableCell(photo)
+    private func photoStatusBadge(for photo: WebsitePhoto) -> some View {
+        let state = library.stateOfPhoto(photo.id)
+        let key = "photo:" + photo.id
+        let inFlight = pending.isInFlight(contentKey: key)
+        let pendingLabel = pendingBadge(for: photo.id)
+
+        if inFlight {
+            translucentCornerBadge {
+                HStack(spacing: 4) {
+                    RingProgressView(
+                        progress: pending.publishProgress?.fraction ?? 0.2,
+                        state: .active,
+                        size: 12
+                    )
+                    if layout == .gallery {
+                        Text("同步中")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                }
+            }
+        } else if let pendingLabel {
+            translucentCornerBadge {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.white.opacity(0.92))
+                        .frame(width: 4.5, height: 4.5)
+                    Text(pendingLabel)
+                        .font(.system(size: layout == .standard ? 9.5 : 10.5, weight: .semibold))
+                }
+            }
+        } else if state == .unpublished {
+            translucentCornerBadge {
+                if layout == .standard {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                } else {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("未发表")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                }
+            }
         }
+    }
+
+    private func translucentCornerBadge<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .foregroundStyle(.white)
+            .padding(.horizontal, layout == .standard ? 5.5 : 7.5)
+            .padding(.vertical, layout == .standard ? 3 : 4)
+            .background {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(Color.black.opacity(0.42)))
+            }
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+            }
+            .padding(layout == .standard ? 5 : 8)
+            .allowsHitTesting(false)
     }
 
     private func selectableCell(_ photo: WebsitePhoto) -> some View {
         let isSelected = selectedPhotoIDs.contains(photo.id)
+        let badgeSize: CGFloat = layout == .standard ? 22 : 24
         return Button {
             toggleSelection(photo.id)
         } label: {
             photoTile { photoImage(photo) }
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+                            .fill(Color.black.opacity(0.14))
+                            .allowsHitTesting(false)
+                    }
+                }
                 .scaleEffect(isSelected ? 0.95 : 1.0)
-                .opacity(isSelected ? 0.92 : 1.0)
         }
         .buttonStyle(.plain)
         .overlay(alignment: .bottomTrailing) {
             ZStack {
                 if isSelected {
                     Circle()
-                        .fill(Color.appAccent)
-                        .frame(width: 24, height: 24)
+                        .fill(Color.adaptiveAccent(colorScheme))
+                        .frame(width: badgeSize, height: badgeSize)
                         .overlay {
-                            Circle().strokeBorder(Color.white, lineWidth: 1.6)
+                            Circle()
+                                .strokeBorder(Color.adaptiveOnAccent(colorScheme), lineWidth: 1.5)
                         }
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: layout == .standard ? 11 : 12, weight: .bold))
+                        .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
                 } else {
                     Circle()
-                        .strokeBorder(Color.white.opacity(0.85), lineWidth: 1.4)
-                        .background(Circle().fill(Color.black.opacity(0.25)))
-                        .frame(width: 24, height: 24)
+                        .fill(Color.black.opacity(0.24))
+                        .overlay {
+                            Circle().strokeBorder(Color.white.opacity(0.88), lineWidth: 1.4)
+                        }
+                        .frame(width: badgeSize, height: badgeSize)
                 }
             }
-            .padding(8)
-            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            .padding(layout == .standard ? 6 : 8)
+            .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
             .allowsHitTesting(false)
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isSelected)
@@ -309,6 +760,9 @@ struct PhotosScreen: View {
     private func draggableCell(_ photo: WebsitePhoto) -> some View {
         Button { open(.website(photo)) } label: {
             photoTile { photoImage(photo) }
+                .overlay(alignment: .topTrailing) {
+                    photoStatusBadge(for: photo)
+                }
                 .collectionZoomSource(id: PhotoSelection.website(photo).id, namespace: photoZoom)
         }
         .buttonStyle(CollectionPressStyle())
@@ -316,8 +770,9 @@ struct PhotosScreen: View {
         .zIndex(draggingPhotoID == photo.id ? 1 : 0)
         .overlay {
             if hoveredPhotoID == photo.id && draggingPhotoID != photo.id {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.appAccent, lineWidth: 2.5)
+                RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+                    .strokeBorder(Color.adaptiveAccent(colorScheme), lineWidth: 2.2)
+                    .allowsHitTesting(false)
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: draggingPhotoID == photo.id)
@@ -331,44 +786,178 @@ struct PhotosScreen: View {
             return NSItemProvider(object: photo.id as NSString)
         } preview: {
             photoImage(photo)
-                .frame(width: 160, height: 182)
+                .frame(width: 148, height: layout == .standard ? 148 : 180)
                 .clipped()
-                .clipShape(.rect(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
         }
         .onDrop(of: [.text], delegate: PhotoReorderDrop(
-            destinationID: photo.id, draggingID: $draggingPhotoID,
-            hoveredID: $hoveredPhotoID, library: library
+            destinationID: photo.id,
+            draggingID: $draggingPhotoID,
+            hoveredID: $hoveredPhotoID,
+            library: library
         ))
     }
 
-    // MARK: - Batch Actions
+    // MARK: - Floating Liquid Glass Selection Action Capsule
 
     private var batchBar: some View {
-        let isPublishing = status == .unpublished
         let hasSelection = !selectedPhotoIDs.isEmpty
+        let showsPublish = statusFilter == .unpublished || statusFilter == .all
+        let showsUnpublish = statusFilter == .published || statusFilter == .all
+        let canBatchPublish = canPublish && !selectedUnpublishedPhotos.isEmpty
+        let canBatchUnpublish = canPublish && !selectedPublishedPhotos.isEmpty
 
-        return GlassActionGroup {
-            Button {
-                if isPublishing { publishSelected() } else { unpublishSelected() }
-            } label: {
-                ActionIcon(
-                    isPublishing ? "发表" : "下架",
-                    systemImage: isPublishing ? "tray.and.arrow.up" : "tray.and.arrow.down"
+        return batchBarContainer {
+            HStack(spacing: 4) {
+                if showsPublish {
+                    batchCapsuleButton(
+                        title: "发表",
+                        systemImage: "tray.and.arrow.up",
+                        isDestructive: false,
+                        isEnabled: canBatchPublish,
+                        action: publishSelected
+                    )
+                }
+
+                if showsUnpublish {
+                    batchCapsuleButton(
+                        title: "下架",
+                        systemImage: "tray.and.arrow.down",
+                        isDestructive: false,
+                        isEnabled: canBatchUnpublish,
+                        action: unpublishSelected
+                    )
+                }
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 0.5, height: 22)
+                    .padding(.horizontal, 4)
+
+                batchCapsuleButton(
+                    title: "移到回收站",
+                    shortLabel: "删除",
+                    systemImage: "trash",
+                    isDestructive: true,
+                    isEnabled: hasSelection,
+                    action: trashSelected
                 )
             }
-            .disabled(!canPublish || !hasSelection)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .padding(.bottom, 10)
+    }
 
-            Button(role: .destructive) {
-                trashSelected()
-            } label: {
-                ActionIcon("移到回收站", systemImage: "trash")
-                    .foregroundStyle(hasSelection ? Color.red : Color.secondary)
+    @ViewBuilder
+    private func batchBarContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: 8) {
+                content()
+                    .glassEffect(.regular.interactive(), in: .capsule)
             }
-            .disabled(!hasSelection)
+        } else {
+            content()
+                .liquidGlassCapsule(interactive: false)
+        }
+    }
+
+    private func batchCapsuleButton(
+        title: String,
+        shortLabel: String? = nil,
+        systemImage: String,
+        isDestructive: Bool,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14.5, weight: .medium))
+                Text(shortLabel ?? title)
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(
+                !isEnabled
+                    ? Color.secondary.opacity(0.45)
+                    : (isDestructive ? Color.red : Color.primary)
+            )
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .contentShape(Capsule())
         }
         .buttonStyle(CollectionPressStyle())
-        .padding(.bottom, 12)
+        .disabled(!isEnabled)
+        .accessibilityLabel(title)
+    }
+
+    // MARK: - Section Grouping & Pending Badges
+
+    private func buildSections(photos: [WebsitePhoto], drafts: [PhotoDraft]) -> [PhotoWallSection] {
+        let calendar = Calendar.current
+        var datedBuckets: [YearMonthKey: [PhotoWallItem]] = [:]
+        var undatedItems: [PhotoWallItem] = []
+
+        for draft in drafts {
+            let comps = calendar.dateComponents([.year, .month], from: draft.importedAt)
+            if let year = comps.year, let month = comps.month {
+                let key = YearMonthKey(year: year, month: month)
+                datedBuckets[key, default: []].append(.draft(draft))
+            } else {
+                undatedItems.append(.draft(draft))
+            }
+        }
+
+        for photo in photos {
+            let localURL = library.localPreviewURL(for: photo.id) ?? (photo.src.isFileURL ? photo.src : nil)
+            if let date = photo.inferredDate(localURL: localURL) {
+                let comps = calendar.dateComponents([.year, .month], from: date)
+                if let year = comps.year, let month = comps.month {
+                    let key = YearMonthKey(year: year, month: month)
+                    datedBuckets[key, default: []].append(.website(photo))
+                    continue
+                }
+            }
+            undatedItems.append(.website(photo))
+        }
+
+        var result: [PhotoWallSection] = datedBuckets.keys
+            .sorted(by: >)
+            .compactMap { key in
+                guard let items = datedBuckets[key], !items.isEmpty else { return nil }
+                return PhotoWallSection(
+                    id: "month-\(key.year)-\(key.month)",
+                    title: "\(key.year)年\(key.month)月",
+                    items: items
+                )
+            }
+
+        if !undatedItems.isEmpty {
+            let fallbackTitle: String
+            if !result.isEmpty {
+                fallbackTitle = "精选图集"
+            } else {
+                switch statusFilter {
+                case .all: fallbackTitle = "全部照片"
+                case .published: fallbackTitle = "已发表"
+                case .unpublished: fallbackTitle = "未发表"
+                }
+            }
+            result.append(PhotoWallSection(id: "curated", title: fallbackTitle, items: undatedItems))
+        }
+
+        return result
+    }
+
+    private func pendingBadge(for photoID: String) -> String? {
+        guard let change = pending.pendingChange(forContentKey: "photo:" + photoID) else { return nil }
+        switch change.kind {
+        case .addPhoto: return "待发布"
+        case .unpublishPhoto: return "待下架"
+        case .deletePhoto: return "待删除"
+        default: return nil
+        }
     }
 
     // MARK: - Selection & Batch Actions
@@ -386,34 +975,51 @@ struct PhotosScreen: View {
     }
 
     private func publishSelected() {
-        applyBatch(to: .published) { try library.setPhotoState($0, to: .published) }
+        applyBatch(to: .published, targets: selectedUnpublishedPhotos) {
+            try library.setPhotoState($0, to: .published)
+        }
     }
 
     private func unpublishSelected() {
-        applyBatch(to: .unpublished) { try library.setPhotoState($0, to: .unpublished) }
+        applyBatch(to: .unpublished, targets: selectedPublishedPhotos) {
+            try library.setPhotoState($0, to: .unpublished)
+        }
     }
 
     private func trashSelected() {
-        let count = selectedPhotoIDs.count
-        applyBatch(to: .deleted) { try library.setPhotoState($0, to: .deleted) }
+        let targets = selectedPhotos
+        let count = targets.count
+        guard count > 0 else { return }
+        applyBatch(to: .deleted, targets: targets) {
+            try library.setPhotoState($0, to: .deleted)
+        }
         report("已将 \(count) 张照片移到个人中心回收站，可在首页一键推送后同步到网站。")
     }
 
-    private func applyBatch(to target: ContentStatusFilter, _ operation: (WebsitePhoto) throws -> Void) {
-        let count = selectedPhotoIDs.count
-        for photo in selectedPhotos {
+    private func applyBatch(
+        to target: ContentStatusFilter,
+        targets: [WebsitePhoto],
+        _ operation: (WebsitePhoto) throws -> Void
+    ) {
+        guard !targets.isEmpty else { return }
+        let count = targets.count
+        for photo in targets {
             do { try operation(photo) }
             catch { report(error.localizedDescription); return }
         }
         exitSelection()
         if target != .deleted {
-            report("已处理 \(count) 张照片（\(target == .unpublished ? "已下架" : target.title)），可在首页一键推送后同步到网站。")
+            let label = target == .unpublished ? "未发表" : target.title
+            report("已处理 \(count) 张照片（\(label)），可在首页一键推送后同步到网站。")
         }
     }
 
     private func open(_ photo: PhotoSelection) {
-        gallery = PhotoGallery(selection: photo, photos: visiblePhotos,
-                               drafts: status == .unpublished ? store.drafts : [])
+        gallery = PhotoGallery(
+            selection: photo,
+            photos: orderedWebsitePhotos,
+            drafts: orderedDrafts
+        )
     }
 
     private func refresh() async {
@@ -430,7 +1036,9 @@ struct PhotosScreen: View {
         let result = await store.importPhotos(items)
         pickerItems = []
         let failures = await moveDraftsToLibrary()
-        if result.importedCount > 0 { status = .unpublished }
+        if result.importedCount > 0 && statusFilter == .published {
+            statusFilter = .unpublished
+        }
         report(([result.message] + failures).joined(separator: "\n"))
     }
 
@@ -453,7 +1061,135 @@ struct PhotosScreen: View {
     }
 }
 
-/// Reorders published photos while a drag is in flight.
+// MARK: - Photo Wall Models
+
+private enum PhotoStatusFilter: String, CaseIterable, Identifiable {
+    case all
+    case published
+    case unpublished
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .published: return "已发表"
+        case .unpublished: return "未发表"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "photo.on.rectangle.angled"
+        case .published: return "globe"
+        case .unpublished: return "eye.slash"
+        }
+    }
+}
+
+private enum PhotoWallLayout: String, CaseIterable, Identifiable {
+    case standard
+    case gallery
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return "3列标准"
+        case .gallery: return "2列画廊"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .standard: return "square.grid.3x3"
+        case .gallery: return "square.grid.2x2"
+        }
+    }
+}
+
+private enum PhotoWallItem: Identifiable {
+    case website(WebsitePhoto)
+    case draft(PhotoDraft)
+
+    var id: String {
+        switch self {
+        case .website(let photo): return PhotoSelection.website(photo).id
+        case .draft(let draft): return PhotoSelection.local(draft).id
+        }
+    }
+}
+
+private struct PhotoWallSection: Identifiable {
+    let id: String
+    let title: String
+    let items: [PhotoWallItem]
+}
+
+private struct YearMonthKey: Hashable, Comparable {
+    let year: Int
+    let month: Int
+
+    static func < (lhs: YearMonthKey, rhs: YearMonthKey) -> Bool {
+        lhs.year == rhs.year ? lhs.month < rhs.month : lhs.year < rhs.year
+    }
+}
+
+// MARK: - WebsitePhoto Chronological Metadata Helper
+
+extension WebsitePhoto {
+    /// Extracts a photo's chronological date when present in its ID timestamp,
+    /// path date segment, or local staged file attributes.
+    func inferredDate(localURL: URL?) -> Date? {
+        for segment in id.split(separator: "-") {
+            guard segment.allSatisfy(\.isNumber) else { continue }
+            if segment.count == 13, let ms = Double(segment),
+               ms >= 946_684_800_000, ms <= 4_102_444_800_000 {
+                return Date(timeIntervalSince1970: ms / 1000.0)
+            }
+            if segment.count == 10, let sec = Double(segment),
+               sec >= 946_684_800, sec <= 4_102_444_800 {
+                return Date(timeIntervalSince1970: sec)
+            }
+        }
+
+        if let date = Self.extractCalendarDate(from: id) ?? Self.extractCalendarDate(from: sourcePath) {
+            return date
+        }
+
+        if let localURL, (id.hasPrefix("qiye-") || src.isFileURL),
+           let values = try? localURL.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+           let date = values.creationDate ?? values.contentModificationDate {
+            return date
+        }
+
+        return nil
+    }
+
+    private static func extractCalendarDate(from text: String) -> Date? {
+        let chars = Array(text)
+        guard chars.count >= 10 else { return nil }
+        for idx in 0...(chars.count - 10) {
+            guard chars[idx + 4] == "-", chars[idx + 7] == "-" else { continue }
+            let yearStr = String(chars[idx..<(idx + 4)])
+            let monthStr = String(chars[(idx + 5)..<(idx + 7)])
+            let dayStr = String(chars[(idx + 8)..<(idx + 10)])
+            guard let year = Int(yearStr), (2000...2099).contains(year),
+                  let month = Int(monthStr), (1...12).contains(month),
+                  let day = Int(dayStr), (1...31).contains(day) else { continue }
+            var comps = DateComponents()
+            comps.year = year
+            comps.month = month
+            comps.day = day
+            if let date = Calendar(identifier: .gregorian).date(from: comps) {
+                return date
+            }
+        }
+        return nil
+    }
+}
+
+/// Reorders photos while a drag is in flight.
 private struct PhotoReorderDrop: DropDelegate {
     let destinationID: String?
     @Binding var draggingID: String?
@@ -488,7 +1224,7 @@ private struct PhotoReorderDrop: DropDelegate {
     }
 }
 
-/// Capture the selected item and its browsing context in one presentation value.
+/// Captures the selected item and its browsing context in one presentation value.
 private struct PhotoGallery: Identifiable {
     let selection: PhotoSelection
     let photos: [WebsitePhoto]

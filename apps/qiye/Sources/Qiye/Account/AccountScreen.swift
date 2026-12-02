@@ -89,6 +89,18 @@ struct AccountScreen: View {
 
                 Section("偏好") {
                     NavigationLink {
+                        AISettingsScreen()
+                    } label: {
+                        HStack {
+                            Label("AI 写作助手", systemImage: "sparkles")
+                            Spacer()
+                            Text(AISettingsStore.shared.isConfigured ? "已配置" : "未配置")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AISettingsStore.shared.isConfigured ? Color.appAccent : .secondary)
+                        }
+                    }
+
+                    NavigationLink {
                         AppearanceSettingsScreen()
                     } label: {
                         Label("外观与主题色", systemImage: "paintpalette")

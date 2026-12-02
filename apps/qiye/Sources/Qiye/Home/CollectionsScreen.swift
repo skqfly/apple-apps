@@ -68,6 +68,7 @@ struct CollectionsScreen: View {
                 post: nil,
                 library: library,
                 existingCategories: Array(Set(library.visibleBlogs().compactMap(\.category))).sorted(),
+                existingTags: BlogPost.normalizeTags(library.visibleBlogs().flatMap(\.tags)).sorted(),
                 defaultAuthor: authorName
             ) { _, state in
                 presentFeedback(
@@ -78,7 +79,11 @@ struct CollectionsScreen: View {
             }
         }
         .sheet(isPresented: $showingComposer) {
-            TalkEditorSheet(post: nil, library: library) {
+            TalkEditorSheet(
+                post: nil,
+                library: library,
+                existingTags: BlogPost.normalizeTags(library.visibleTalks().flatMap(\.tags)).sorted()
+            ) {
                 presentFeedback("已保存说说，可在首页一键推送或前往说说页查看。")
             }
         }
@@ -292,55 +297,55 @@ struct CollectionsScreen: View {
         .lineLimit(1)
     }
 
+    @ViewBuilder
     private var pendingSyncBanner: some View {
-        HStack(spacing: 10) {
-            Button(action: showStudio) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(pending.changes.count) 项本地改动待同步")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text(pendingPreviewSummary)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        if let progress = pending.publishProgress, pending.isCommitting {
+            PublishProgressBanner(progress: progress)
+        } else {
+            HStack(spacing: 10) {
+                Button(action: showStudio) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(pending.changes.count) 项本地改动待同步")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(pendingPreviewSummary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+                .buttonStyle(.plain)
 
-            if isSignedIn {
-                Button {
-                    Haptics.medium()
-                    Task { await pushPendingChanges() }
-                } label: {
-                    if pending.isCommitting {
-                        ProgressView().controlSize(.small).tint(.white)
-                            .padding(.horizontal, 8)
-                    } else {
+                if isSignedIn {
+                    Button {
+                        Haptics.medium()
+                        Task { await pushPendingChanges() }
+                    } label: {
                         Text("一键推送")
                             .font(.caption.weight(.semibold))
                     }
+                    .nativeFilterCapsuleStyle(isSelected: true)
+                    .disabled(pending.isCommitting)
+                    .accessibilityIdentifier("home-one-tap-push")
+                } else {
+                    Button("去登录", action: showAccount)
+                        .font(.caption.weight(.semibold))
+                        .nativeFilterCapsuleStyle(isSelected: false)
                 }
-                .nativeFilterCapsuleStyle(isSelected: true)
-                .disabled(pending.isCommitting)
-                .accessibilityIdentifier("home-one-tap-push")
-            } else {
-                Button("去登录", action: showAccount)
-                    .font(.caption.weight(.semibold))
-                    .nativeFilterCapsuleStyle(isSelected: false)
             }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            Color.appAccent.opacity(colorScheme == .dark ? 0.18 : 0.08),
-            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(accent.opacity(0.24), lineWidth: 0.8)
-                .allowsHitTesting(false)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                Color.appAccent.opacity(colorScheme == .dark ? 0.18 : 0.08),
+                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(accent.opacity(0.24), lineWidth: 0.8)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -477,6 +482,7 @@ struct CollectionsScreen: View {
                         library: library,
                         canPublish: isSignedIn,
                         existingCategories: Array(Set(library.visibleBlogs().compactMap(\.category))).sorted(),
+                        existingTags: BlogPost.normalizeTags(library.visibleBlogs().flatMap(\.tags)).sorted(),
                         defaultAuthor: authorName
                     )
                 } label: {

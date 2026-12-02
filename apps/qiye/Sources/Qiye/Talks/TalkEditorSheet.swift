@@ -5,8 +5,10 @@ import PhotosUI
 struct TalkEditorSheet: View {
     let post: TalkPost?
     let library: ContentLibraryStore
+    var existingTags: [String] = []
     let onSaved: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var content: String
@@ -17,15 +19,21 @@ struct TalkEditorSheet: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     @State private var showPhotos = false
+    @State private var showsAISettings = false
+    @State private var showsCustomAI = false
+    @State private var customAIInstruction = ""
+    @State private var activeAIRequest: AIWritingRequest?
+    @State private var newTagText = ""
     @State private var busy = false
     @State private var error: String?
     @State private var discard = false
     private let initialText: String
     private let initialPostState: ContentStatusFilter
 
-    init(post: TalkPost?, library: ContentLibraryStore, onSaved: @escaping () -> Void) {
+    init(post: TalkPost?, library: ContentLibraryStore, existingTags: [String] = [], onSaved: @escaping () -> Void) {
         self.post = post
         self.library = library
+        self.existingTags = existingTags
         self.onSaved = onSaved
         let existingState = post.map { library.stateOfTalk($0.id) } ?? .published
         _content = State(initialValue: post?.description ?? "")
@@ -38,6 +46,12 @@ struct TalkEditorSheet: View {
 
     private var remaining: Int { max(0, 9 - kept.count - added.count) }
     private var hasContent: Bool { !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !kept.isEmpty || !added.isEmpty }
+    private var detectedTags: [String] { TalkPost.extractTags(from: content) }
+    private var suggestedTags: [String] {
+        let activeLower = Set(detectedTags.map { $0.lowercased() })
+        return BlogPost.normalizeTags(existingTags + ["日常", "灵感", "摄影", "记录"])
+            .filter { !activeLower.contains($0.lowercased()) }
+    }
     private var dirty: Bool {
         content != initialText ||
         kept != (post?.images ?? []) ||
@@ -49,13 +63,13 @@ struct TalkEditorSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     TextEditor(text: $content)
                         .scrollContentBackground(.hidden)
-                        .frame(minHeight: 180)
+                        .frame(minHeight: 168)
                         .overlay(alignment: .topLeading) {
                             if content.isEmpty {
-                                Text("这一刻，想说点什么…")
+                                Text("这一刻，想说点什么… 支持输入 #标签 分类记录")
                                     .foregroundStyle(.tertiary)
                                     .padding(.top, 8)
                                     .padding(.leading, 5)
@@ -64,32 +78,49 @@ struct TalkEditorSheet: View {
                         }
                         .accessibilityLabel("说说正文")
 
+                    // Detected & quick-insert #tags bar
+                    tagRibbon
+
                     imageGrid
 
-                    // Media toolbar
-                    GlassActionGroup {
-                        PhotosPicker(selection: $pickerItems, maxSelectionCount: max(1, remaining), matching: .images) {
-                            ActionIcon("相册", systemImage: "photo.on.rectangle.angled")
-                        }
-
-                        Button {
-                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                showCamera = true
-                            } else {
-                                error = "这台设备没有可用相机。"
+                    // Media & AI toolbar
+                    HStack(spacing: 10) {
+                        GlassActionGroup {
+                            PhotosPicker(selection: $pickerItems, maxSelectionCount: max(1, remaining), matching: .images) {
+                                ActionIcon("相册", systemImage: "photo.on.rectangle.angled")
                             }
-                        } label: {
-                            ActionIcon("拍照", systemImage: "camera")
-                        }
+                            .disabled(remaining == 0 || busy)
 
-                        Button {
-                            showPhotos = true
-                        } label: {
-                            ActionIcon("照片墙", systemImage: "square.grid.2x2")
+                            Button {
+                                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                    showCamera = true
+                                } else {
+                                    error = "这台设备没有可用相机。"
+                                }
+                            } label: {
+                                ActionIcon("拍照", systemImage: "camera")
+                            }
+                            .disabled(remaining == 0 || busy)
+
+                            Button {
+                                showPhotos = true
+                            } label: {
+                                ActionIcon("照片墙", systemImage: "square.grid.2x2")
+                            }
+                            .disabled(remaining == 0 || busy)
+
+                            Menu {
+                                aiMenu
+                            } label: {
+                                ActionIcon("AI 写作助手", systemImage: "sparkles")
+                                    .foregroundStyle(AISettingsStore.shared.isConfigured ? Color.adaptiveAccent(colorScheme) : .primary)
+                            }
+                            .disabled(busy)
                         }
+                        .buttonStyle(CollectionPressStyle())
+
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(CollectionPressStyle())
-                    .disabled(remaining == 0 || busy)
 
                     Divider()
 
@@ -104,7 +135,6 @@ struct TalkEditorSheet: View {
                         }
                     }
 
-                    // Date Picker
                     DatePicker("日期", selection: $date, displayedComponents: .date)
                         .font(.subheadline)
 
@@ -114,7 +144,6 @@ struct TalkEditorSheet: View {
                             .foregroundStyle(.red)
                     }
 
-                    // Explanatory prompt
                     Text(publishState == .published
                         ? "选择「已发表」将加入待推送队列，在首页点击「一键推送」即可同步至线上网站。"
                         : "选择「未发表」将作为草稿仅保留在本机，随时可修改或转为发表。")
@@ -153,6 +182,32 @@ struct TalkEditorSheet: View {
             .confirmationDialog("放弃未保存的修改？", isPresented: $discard, titleVisibility: .visible) {
                 Button("放弃修改", role: .destructive) { dismiss() }
             }
+            .alert("AI 自定义指令", isPresented: $showsCustomAI) {
+                TextField("例如：改成轻松幽默的一句话", text: $customAIInstruction)
+                Button("生成") {
+                    let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                    customAIInstruction = ""
+                    if !instruction.isEmpty {
+                        activeAIRequest = AIWritingRequest(
+                            title: "AI 说说助手",
+                            applyTitle: "替换说说",
+                            system: AIWritingPrompts.talkSystem,
+                            prompt: AIWritingPrompts.talkCustom(instruction: instruction, text: content)
+                        ) { result in content = result }
+                    }
+                }
+                Button("取消", role: .cancel) { customAIInstruction = "" }
+            }
+            .sheet(isPresented: $showsAISettings) {
+                NavigationStack {
+                    AISettingsScreen(isPresentedInSheet: true)
+                }
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+            }
+            .sheet(item: $activeAIRequest) { request in
+                AIResultSheet(request: request)
+            }
             .sheet(isPresented: $showPhotos) {
                 SitePhotoPicker(photos: library.photos(in: .published) + library.photos(in: .unpublished), limit: remaining) { selected in
                     for image in selected where !kept.contains(where: { $0.src == image.src }) {
@@ -187,6 +242,140 @@ struct TalkEditorSheet: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - Inline #Tag Ribbon & AI Menu
+
+    private var tagRibbon: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(detectedTags, id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.teal)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.teal.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
+                    }
+
+                    TextField("#添加标签", text: $newTagText)
+                        .font(.caption)
+                        .frame(width: 84)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { appendTagFromField() }
+
+                    if !newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("加入") { appendTagFromField() }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    }
+
+                    ForEach(suggestedTags.prefix(6), id: \.self) { suggestion in
+                        Button("+ #\(suggestion)") {
+                            insertHashtag(suggestion)
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func appendTagFromField() {
+        let parsed = BlogPost.parseTags(newTagText)
+        for tag in parsed {
+            insertHashtag(tag)
+        }
+        newTagText = ""
+    }
+
+    private func insertHashtag(_ tag: String) {
+        let cleaned = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard !cleaned.isEmpty else { return }
+        Haptics.selection()
+        let sep = content.isEmpty || content.hasSuffix(" ") || content.hasSuffix("\n") ? "" : " "
+        content += "\(sep)#\(cleaned) "
+    }
+
+    @ViewBuilder
+    private var aiMenu: some View {
+        let configured = AISettingsStore.shared.isConfigured
+        let hasText = !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        if !configured {
+            Button {
+                showsAISettings = true
+            } label: {
+                Label("配置 AI 写作助手…", systemImage: "gearshape")
+            }
+        } else {
+            Button {
+                activeAIRequest = AIWritingRequest(
+                    title: "润色说说",
+                    applyTitle: "替换正文",
+                    system: AIWritingPrompts.talkSystem,
+                    prompt: AIWritingPrompts.talkPolish(content)
+                ) { result in content = result }
+            } label: {
+                Label("润色说说", systemImage: "wand.and.stars")
+            }
+            .disabled(!hasText)
+
+            Button {
+                activeAIRequest = AIWritingRequest(
+                    title: "扩写细节",
+                    applyTitle: "替换正文",
+                    system: AIWritingPrompts.talkSystem,
+                    prompt: AIWritingPrompts.talkExpand(content)
+                ) { result in content = result }
+            } label: {
+                Label("扩写细节", systemImage: "text.append")
+            }
+            .disabled(!hasText)
+
+            Button {
+                activeAIRequest = AIWritingRequest(
+                    title: "推荐 #标签",
+                    applyTitle: "追加标签",
+                    system: AIWritingPrompts.talkSystem,
+                    prompt: AIWritingPrompts.talkRecommendTags(text: content, existingTags: existingTags)
+                ) { result in
+                    let tags = TalkPost.extractTags(from: result)
+                    if !tags.isEmpty {
+                        for t in tags where !detectedTags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                            insertHashtag(t)
+                        }
+                    } else {
+                        let sep = content.isEmpty || content.hasSuffix("\n") ? "" : "\n"
+                        content += sep + result
+                    }
+                }
+            } label: {
+                Label("智能推荐 #标签", systemImage: "number")
+            }
+            .disabled(!hasText)
+
+            Button {
+                showsCustomAI = true
+            } label: {
+                Label("自定义指令…", systemImage: "text.bubble")
+            }
+
+            Divider()
+
+            Button {
+                showsAISettings = true
+            } label: {
+                Label("AI 设置（\(AISettingsStore.shared.model)）", systemImage: "gearshape")
             }
         }
     }
@@ -269,6 +458,7 @@ struct TalkEditorSheet: View {
 
     private func save() {
         Haptics.medium()
+        appendTagFromField()
         do {
             try library.saveTalk(
                 text: content.trimmingCharacters(in: .whitespacesAndNewlines),

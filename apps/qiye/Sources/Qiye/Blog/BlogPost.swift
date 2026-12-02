@@ -23,6 +23,59 @@ struct BlogPost: Identifiable, Hashable, Codable, Sendable {
     var category: String? { metadata["category"] }
     var imageAlt: String? { metadata["image.alt"] }
 
+    var tags: [String] {
+        guard let raw = metadata["tags"], !raw.isEmpty else { return [] }
+        return Self.parseTags(raw)
+    }
+
+    static func normalizeTags(_ values: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for raw in values {
+            let cleaned = raw
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, cleaned.count <= 32 else { continue }
+            let key = cleaned.lowercased()
+            if seen.insert(key).inserted {
+                result.append(cleaned)
+            }
+        }
+        return result
+    }
+
+    static func parseTags(_ raw: String) -> [String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.hasPrefix("["),
+           let data = trimmed.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            return normalizeTags(decoded)
+        }
+        let inner = (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
+            ? String(trimmed.dropFirst().dropLast())
+            : trimmed
+        let parts = inner
+            .replacingOccurrences(of: "，", with: ",")
+            .split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { part -> String in
+                let s = String(part).trimmingCharacters(in: .whitespacesAndNewlines)
+                if s.count >= 2, (s.hasPrefix("\"") && s.hasSuffix("\"")) || (s.hasPrefix("'") && s.hasSuffix("'")) {
+                    return String(s.dropFirst().dropLast())
+                }
+                return s
+            }
+        return normalizeTags(parts)
+    }
+
+    static func encodeTags(_ values: [String]) -> String {
+        let normalized = normalizeTags(values)
+        guard !normalized.isEmpty else { return "" }
+        let items = normalized.map(yamlQuoted).joined(separator: ", ")
+        return "[\(items)]"
+    }
+
     var rawImageSource: String? {
         guard let value = metadata["image.url"] ?? metadata["image"],
               !value.hasPrefix("{"), !value.isEmpty else { return nil }
@@ -128,6 +181,10 @@ struct BlogPost: Identifiable, Hashable, Codable, Sendable {
             "category: \(Self.yamlQuoted(resolvedCategory))",
             "image: \(imageJSON)"
         ]
+        let normalizedTags = tags
+        if !normalizedTags.isEmpty {
+            lines.append("tags: \(Self.encodeTags(normalizedTags))")
+        }
         if let wordCount = metadata["wordCount"], let count = Int(wordCount) {
             lines.append("wordCount: \(count)")
         }
@@ -202,6 +259,21 @@ enum Frontmatter {
                     index += 1
                 }
                 fields[field] = values.joined(separator: rawValue.hasPrefix(">") ? " " : "\n").trimmingCharacters(in: .newlines)
+                continue
+            }
+            if rawValue.isEmpty, index + 1 < end,
+               lines[index + 1].trimmingCharacters(in: .whitespaces).hasPrefix("- ") {
+                var listItems: [String] = []
+                index += 1
+                while index < end {
+                    let nextTrimmed = lines[index].trimmingCharacters(in: .whitespaces)
+                    if nextTrimmed.isEmpty { index += 1; continue }
+                    guard nextTrimmed.hasPrefix("- ") else { break }
+                    let item = String(nextTrimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    listItems.append(scalar(item))
+                    index += 1
+                }
+                fields[field] = BlogPost.encodeTags(listItems)
                 continue
             }
             fields[field] = scalar(rawValue)

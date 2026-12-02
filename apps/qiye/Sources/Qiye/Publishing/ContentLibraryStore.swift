@@ -143,6 +143,33 @@ final class ContentLibraryStore {
         return pending.document.blogs[path]?.state ?? .published
     }
 
+    func pendingBadge(forBlogPath path: String) -> String? {
+        _ = revision
+        guard let change = pending.pendingChange(forContentKey: "blog:" + path) else { return nil }
+        switch change.kind {
+        case .saveBlog:
+            return pending.document.blogs[path]?.remote == nil ? "待发布" : "待更新"
+        case .unpublishBlog:
+            return "待下架"
+        case .deleteBlog:
+            return "待删除"
+        default:
+            return nil
+        }
+    }
+
+    func pendingBadge(forTalkID id: String) -> String? {
+        _ = revision
+        guard let change = pending.pendingChange(forContentKey: "talk:" + id) else { return nil }
+        switch change.kind {
+        case .addTalk: return "待发布"
+        case .editTalk: return "待更新"
+        case .unpublishTalk: return "待下架"
+        case .deleteTalk: return "待删除"
+        default: return nil
+        }
+    }
+
     func setBlogState(_ post: BlogPost, to state: ContentStatusFilter) throws {
         try pending.transaction { document in
             var record = document.blogs[post.path] ?? .init(post: post, state: .published, remote: post)
@@ -187,6 +214,7 @@ final class ContentLibraryStore {
         slug: String,
         date: Date,
         category: String,
+        tags: [String] = [],
         author: String,
         description: String,
         body: String,
@@ -228,6 +256,12 @@ final class ContentLibraryStore {
         meta["description"] = description.trimmingCharacters(in: .whitespacesAndNewlines)
         meta["author"] = resolvedAuthor
         meta["category"] = resolvedCategory
+        let normalizedTags = BlogPost.normalizeTags(tags)
+        if normalizedTags.isEmpty {
+            meta.removeValue(forKey: "tags")
+        } else {
+            meta["tags"] = BlogPost.encodeTags(normalizedTags)
+        }
         meta["image.url"] = resolvedCover
         meta["image.alt"] = resolvedAlt
         meta.removeValue(forKey: "image")

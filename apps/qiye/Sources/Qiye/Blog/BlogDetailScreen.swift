@@ -6,6 +6,7 @@ struct BlogDetailScreen: View {
     var library: ContentLibraryStore? = nil
     var canPublish: Bool = false
     var existingCategories: [String] = []
+    var existingTags: [String] = []
     var defaultAuthor: String = "skqfly"
 
     @Environment(\.dismiss) private var dismiss
@@ -73,6 +74,21 @@ struct BlogDetailScreen: View {
                     }
 
                     Text(active.title).appContentTitle()
+
+                    if !active.tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(active.tags, id: \.self) { tag in
+                                    Text("#\(tag)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.teal)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.teal.opacity(colorScheme == .dark ? 0.18 : 0.11), in: Capsule())
+                                }
+                            }
+                        }
+                    }
 
                     if !active.description.isEmpty {
                         Text(active.description)
@@ -161,6 +177,7 @@ struct BlogDetailScreen: View {
                     post: active,
                     library: library,
                     existingCategories: existingCategories,
+                    existingTags: existingTags,
                     defaultAuthor: defaultAuthor
                 ) { _, state in
                     showNotice(state == .published ? "已保存修改并加入发布队列，可在首页一键推送" : "已保存为未发表草稿")

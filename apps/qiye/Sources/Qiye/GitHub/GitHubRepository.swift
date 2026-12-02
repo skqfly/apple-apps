@@ -263,36 +263,97 @@ extension GitHubRepository {
         var deletions: [String] = []
     }
 
+    struct PublishProgress: Equatable, Sendable {
+        let fraction: Double
+        let stage: String
+        let detail: String?
+        let completedSteps: Int
+        let totalSteps: Int
+    }
+
     @discardableResult
     func publishBatch(
         message: String,
         assets: [String: Data],
+        onProgress: (@Sendable (PublishProgress) -> Void)? = nil,
         changes: @escaping (String) async throws -> BatchChange
     ) async throws -> String {
         guard token?.isEmpty == false else { throw GitHubError.signInRequired }
         return try await Self.$publishingCredentialRevision.withValue(credentialRevision) {
-            try await publishBatchWithCurrentCredential(message: message, assets: assets, changes: changes)
+            try await publishBatchWithCurrentCredential(message: message, assets: assets, onProgress: onProgress, changes: changes)
         }
     }
 
     private func publishBatchWithCurrentCredential(
         message: String,
         assets: [String: Data],
+        onProgress: (@Sendable (PublishProgress) -> Void)? = nil,
         changes: @escaping (String) async throws -> BatchChange
     ) async throws -> String {
         var assetSHAs: [String: String] = [:]
-        for (path, data) in assets {
+        let sortedAssetPaths = assets.keys.sorted()
+        let totalAssets = sortedAssetPaths.count
+        onProgress?(PublishProgress(
+            fraction: 0.05,
+            stage: totalAssets > 0 ? "准备上传 \(totalAssets) 个媒体资源…" : "正在连接 GitHub 仓库…",
+            detail: nil,
+            completedSteps: 0,
+            totalSteps: max(1, totalAssets)
+        ))
+        for (index, path) in sortedAssetPaths.enumerated() {
+            guard let data = assets[path] else { continue }
+            let fileName = URL(fileURLWithPath: path).lastPathComponent
+            let startFraction = 0.08 + (0.50 * Double(index) / Double(max(1, totalAssets)))
+            onProgress?(PublishProgress(
+                fraction: startFraction,
+                stage: "上传媒体资源 (\(index + 1)/\(totalAssets))",
+                detail: fileName,
+                completedSteps: index,
+                totalSteps: totalAssets
+            ))
             let object: GitObject = try await decode(path: "\(repositoryPath)/git/blobs", method: "POST",
                 body: ["content": data.base64EncodedString(), "encoding": "base64"])
             assetSHAs[path] = object.sha
+            let endFraction = 0.08 + (0.50 * Double(index + 1) / Double(max(1, totalAssets)))
+            onProgress?(PublishProgress(
+                fraction: endFraction,
+                stage: "已上传媒体资源 (\(index + 1)/\(totalAssets))",
+                detail: fileName,
+                completedSteps: index + 1,
+                totalSteps: totalAssets
+            ))
         }
         for attempt in 0..<3 {
             try Task.checkCancellation()
+            onProgress?(PublishProgress(
+                fraction: totalAssets > 0 ? 0.64 : 0.25,
+                stage: attempt == 0 ? "读取远端分支基线…" : "检测到远端更新，重新合并基线…",
+                detail: nil,
+                completedSteps: totalAssets,
+                totalSteps: max(1, totalAssets)
+            ))
             let head: Reference = try await decode(path: "\(repositoryPath)/git/ref/heads/\(Self.branch)")
             let parent: Commit = try await decode(path: "\(repositoryPath)/git/commits/\(head.object.sha)")
+            onProgress?(PublishProgress(
+                fraction: totalAssets > 0 ? 0.70 : 0.42,
+                stage: "合成文章、说说与相册清单…",
+                detail: nil,
+                completedSteps: totalAssets,
+                totalSteps: max(1, totalAssets)
+            ))
             let batch = try await changes(head.object.sha)
             var shas = assetSHAs
-            for (path, data) in batch.files {
+            let sortedFiles = batch.files.keys.sorted()
+            for (fileIdx, path) in sortedFiles.enumerated() {
+                guard let data = batch.files[path] else { continue }
+                let progress = (totalAssets > 0 ? 0.74 : 0.52) + (0.14 * Double(fileIdx + 1) / Double(max(1, sortedFiles.count)))
+                onProgress?(PublishProgress(
+                    fraction: progress,
+                    stage: "写入文件 (\(fileIdx + 1)/\(sortedFiles.count))",
+                    detail: URL(fileURLWithPath: path).lastPathComponent,
+                    completedSteps: fileIdx + 1,
+                    totalSteps: sortedFiles.count
+                ))
                 let object: GitObject = try await decode(path: "\(repositoryPath)/git/blobs", method: "POST",
                     body: ["content": data.base64EncodedString(), "encoding": "base64"])
                 shas[path] = object.sha
@@ -350,6 +411,13 @@ extension GitHubRepository {
                     treeEntries.append(["path": "src/content/posts.json", "mode": "100644", "type": "blob", "sha": idxObj.sha])
                 }
             }
+            onProgress?(PublishProgress(
+                fraction: 0.92,
+                stage: "创建原子 Git 提交并推送至 main…",
+                detail: nil,
+                completedSteps: sortedFiles.count,
+                totalSteps: max(1, sortedFiles.count)
+            ))
             let tree: GitObject = try await decode(path: "\(repositoryPath)/git/trees", method: "POST",
                 body: ["base_tree": parent.tree.sha, "tree": treeEntries])
             let commit: GitObject = try await decode(path: "\(repositoryPath)/git/commits", method: "POST",
@@ -357,6 +425,13 @@ extension GitHubRepository {
             do {
                 let _: Reference = try await decode(path: "\(repositoryPath)/git/refs/heads/\(Self.branch)", method: "PATCH",
                     body: ["sha": commit.sha, "force": false])
+                onProgress?(PublishProgress(
+                    fraction: 1.0,
+                    stage: "推送完成",
+                    detail: String(commit.sha.prefix(7)),
+                    completedSteps: sortedFiles.count,
+                    totalSteps: max(1, sortedFiles.count)
+                ))
                 return commit.sha
             } catch let error as GitHubError {
                 switch error {

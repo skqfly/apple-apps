@@ -4,11 +4,41 @@ struct MarkdownBlock: Identifiable, Sendable {
     let id: Int
     let kind: Kind
 
+    enum CalloutKind: String, Sendable {
+        case note = "NOTE"
+        case tip = "TIP"
+        case important = "IMPORTANT"
+        case warning = "WARNING"
+        case caution = "CAUTION"
+
+        var defaultTitle: String {
+            switch self {
+            case .note: return "备注"
+            case .tip: return "提示"
+            case .important: return "重要"
+            case .warning: return "警告"
+            case .caution: return "注意"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .note: return "info.circle.fill"
+            case .tip: return "lightbulb.fill"
+            case .important: return "exclamationmark.bubble.fill"
+            case .warning: return "exclamationmark.triangle.fill"
+            case .caution: return "exclamationmark.octagon.fill"
+            }
+        }
+    }
+
     enum Kind: Sendable {
         case heading(Int, String)
         case paragraph(String)
         case code(language: String, source: String)
         case quote(String)
+        case callout(kind: CalloutKind, title: String, body: String)
+        case details(summary: String, body: String)
         case listItem(marker: String, text: String, depth: Int)
         case image(alt: String, source: String, link: String?)
         case rule
@@ -53,6 +83,20 @@ struct MarkdownBlock: Identifiable, Sendable {
                 append(.code(language: "LaTeX", source: math.joined(separator: "\n")))
                 continue
             }
+            if trimmed.lowercased().hasPrefix("<details") {
+                var rawLines: [String] = [trimmed]
+                index += 1
+                while index < lines.count {
+                    let current = lines[index]
+                    rawLines.append(current)
+                    index += 1
+                    if current.lowercased().contains("</details>") { break }
+                }
+                let joined = rawLines.joined(separator: "\n")
+                let parsedDetails = parseDetails(joined)
+                append(.details(summary: parsedDetails.summary, body: parsedDetails.body))
+                continue
+            }
             if let heading = heading(trimmed) {
                 append(.heading(heading.0, heading.1)); index += 1; continue
             }
@@ -69,7 +113,12 @@ struct MarkdownBlock: Identifiable, Sendable {
                     quote.append(String(lines[index].trimmingCharacters(in: .whitespaces).dropFirst()).trimmingCharacters(in: .whitespaces))
                     index += 1
                 }
-                append(.quote(quote.joined(separator: "\n"))); continue
+                if let callout = parseCallout(quote) {
+                    append(.callout(kind: callout.kind, title: callout.title, body: callout.body))
+                } else {
+                    append(.quote(quote.joined(separator: "\n")))
+                }
+                continue
             }
             if let item = listItem(line) {
                 var text = item.text
@@ -102,6 +151,7 @@ struct MarkdownBlock: Identifiable, Sendable {
                 let next = lines[index].trimmingCharacters(in: .whitespaces)
                 if next.isEmpty || heading(next) != nil || next.hasPrefix("```") || next.hasPrefix("~~~") ||
                     next.hasPrefix(">") || next.hasPrefix("$$") || next.hasPrefix("\\[") ||
+                    next.lowercased().hasPrefix("<details") ||
                     listItem(lines[index]) != nil || isRule(next) ||
                     (next.hasPrefix("|") && index + 1 < lines.count && lines[index + 1].contains("---")) { break }
                 paragraph.append(lines[index]); index += 1
@@ -109,6 +159,46 @@ struct MarkdownBlock: Identifiable, Sendable {
             for kind in splitImages(paragraph.joined(separator: "\n")) { append(kind) }
         }
         return blocks
+    }
+
+    private static func parseCallout(_ lines: [String]) -> (kind: CalloutKind, title: String, body: String)? {
+        guard let first = lines.first else { return nil }
+        let pattern = #"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: first, range: NSRange(location: 0, length: (first as NSString).length)) else {
+            return nil
+        }
+        let ns = first as NSString
+        let rawKind = ns.substring(with: match.range(at: 1)).uppercased()
+        guard let kind = CalloutKind(rawValue: rawKind) else { return nil }
+        let customTitle = match.range(at: 2).location == NSNotFound
+            ? ""
+            : ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespaces)
+        let title = customTitle.isEmpty ? kind.defaultTitle : customTitle
+        let body = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (kind, title, body)
+    }
+
+    private static func parseDetails(_ html: String) -> (summary: String, body: String) {
+        var summary = "展开详情"
+        var remaining = html
+        if let regex = try? NSRegularExpression(pattern: #"<summary[^>]*>([\s\S]*?)</summary>"#, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: (html as NSString).length)) {
+            let ns = html as NSString
+            let extracted = ns.substring(with: match.range(at: 1))
+                .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !extracted.isEmpty { summary = extracted }
+            if let range = Range(match.range, in: html) {
+                remaining.removeSubrange(range)
+            }
+        }
+        let body = remaining
+            .replacingOccurrences(of: #"<details[^>]*>"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"</details>"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"</?p[^>]*>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (summary, body)
     }
 
     private static func heading(_ line: String) -> (Int, String)? {

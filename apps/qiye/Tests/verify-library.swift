@@ -286,6 +286,7 @@ private func encoded(_ object: Any) throws -> Data {
             slug: "fem-notes",
             date: date,
             category: "Math",
+            tags: ["FEM", "数值实验", "fem"],
             author: "skqfly",
             description: "Error estimate",
             body: "See ![plot](\(attachmentURL.absoluteString))",
@@ -294,10 +295,13 @@ private func encoded(_ object: Any) throws -> Data {
             editing: nil,
             targetState: .unpublished
         )
+        try check(draftBlog.tags == ["FEM", "数值实验"], "blog tags were not normalized on save")
         try check(blogLibrary.stateOfBlog(draftBlog.path) == .unpublished && blogPending.count == 0,
                   "saving unpublished blog draft unexpectedly staged a remote change")
 
         try blogLibrary.setBlogState(draftBlog, to: .published)
+        try check(blogLibrary.pendingBadge(forBlogPath: draftBlog.path) == "待发布",
+                  "pendingBadge for new published blog did not report 待发布")
         try check(blogLibrary.stateOfBlog(draftBlog.path) == .published && blogPending.count == 1,
                   "publishing blog draft did not stage saveBlog")
         let initialPostsIndex = try JSONEncoder().encode([remotePost.path])
@@ -305,6 +309,13 @@ private func encoded(_ object: Any) throws -> Data {
         let writtenMarkdown = String(decoding: blogPublishBatch.files[draftBlog.path] ?? Data(), as: UTF8.self)
         try check(writtenMarkdown.contains("/posts/qiye-fem-notes/") && !writtenMarkdown.contains("file://"),
                   "published blog markdown leaked local file:// URL")
+        try check(writtenMarkdown.contains("tags: [\"FEM\", \"数值实验\"]"),
+                  "published blog markdown lost YAML tags")
+
+        // Talk inline #tag extraction ignores URLs, code spans, hex colors and pure numbers.
+        let extractedTalkTags = TalkPost.extractTags(from: "今天写完 #计算数学 和 #iOS/SwiftUI，配色 #1a2b3c，参考 https://mmddskq.top/blog#intro 与 `#code` 以及 #2026 #日常！")
+        try check(extractedTalkTags == ["计算数学", "iOS/SwiftUI", "日常"],
+                  "TalkPost.extractTags returned unexpected tags: \(extractedTalkTags)")
         let updatedIndex = try JSONDecoder().decode([String].self, from: blogPublishBatch.files["src/content/posts.json"]!)
         try check(updatedIndex == ["src/content/posts/fem-notes.md", "src/content/posts/remote-post.md"],
                   "posts.json was not sorted and updated with published blog")

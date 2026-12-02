@@ -9,6 +9,43 @@ struct TalkPost: Identifiable, Codable, Hashable, Sendable {
 
     var content: String { description }
 
+    /// Extracts inline `#tag` topics from talk text while ignoring URLs, code spans, headings and hex colors.
+    var tags: [String] { Self.extractTags(from: description) }
+
+    static func extractTags(from text: String) -> [String] {
+        guard text.contains("#") else { return [] }
+        var cleaned = text
+        let stripPatterns = [
+            #"```[\s\S]*?```"#,
+            #"`[^`\n]+`"#,
+            #"https?://[^\s)]+"#
+        ]
+        for pattern in stripPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(location: 0, length: (cleaned as NSString).length)
+                cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: " ")
+            }
+        }
+        let pattern = #"(?:^|[\s，。！？、；：（）()\[\]【】])#([^\s#`"'<>，。！？、；：（）()\[\]【】]{1,28})"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = cleaned as NSString
+        var seen: Set<String> = []
+        var result: [String] = []
+        for match in regex.matches(in: cleaned, range: NSRange(location: 0, length: ns.length)) {
+            let raw = ns.substring(with: match.range(at: 1))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/.,;:!?。，、"))
+            guard !raw.isEmpty else { continue }
+            if raw.allSatisfy({ $0.isNumber }) { continue }
+            if (raw.count == 3 || raw.count == 6 || raw.count == 8),
+               raw.allSatisfy({ $0.isHexDigit }) { continue }
+            let key = raw.lowercased()
+            if seen.insert(key).inserted {
+                result.append(raw)
+            }
+        }
+        return result
+    }
+
     private enum CodingKeys: String, CodingKey { case id, title, date, description, images }
 
     init(id: String, title: String = "", date: Date, description: String, images: [TalkImage]) {

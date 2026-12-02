@@ -262,6 +262,14 @@ struct HomeScreen: View {
     private var pendingDetails: some View {
         NavigationStack {
             List {
+                if let progress = pending.publishProgress, pending.isCommitting {
+                    Section("实时发送进度") {
+                        PublishProgressBanner(progress: progress)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                            .listRowBackground(Color.clear)
+                    }
+                }
+
                 Section {
                     if pending.changes.isEmpty {
                         Label("暂无待推送的改动", systemImage: "checkmark.circle")
@@ -307,14 +315,20 @@ struct HomeScreen: View {
     }
 
     private func pendingRow(_ change: PendingChange) -> some View {
+        let inFlight = pending.isInFlight(contentKey: change.kind.contentKey)
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         return layout {
-            Image(systemName: changeSymbol(change))
-                .foregroundStyle(Color.appAccent)
-                .frame(minHeight: 44)
-                .accessibilityHidden(true)
+            if inFlight {
+                RingProgressView(progress: pending.publishProgress?.fraction ?? 0.1, state: .active, size: 22)
+                    .frame(minHeight: 44)
+            } else {
+                Image(systemName: changeSymbol(change))
+                    .foregroundStyle(Color.appAccent)
+                    .frame(minHeight: 44)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(change.kind.label).font(.subheadline.weight(.semibold))
                 Text(changeSummary(change))

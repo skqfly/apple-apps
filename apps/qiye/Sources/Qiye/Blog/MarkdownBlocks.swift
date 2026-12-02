@@ -35,6 +35,7 @@ struct MarkdownBlocks: View {
             ForEach(blocks) { block in
                 blockView(block)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .id("md-block-\(block.id)")
             }
         }
         .textSelection(.enabled)
@@ -63,10 +64,24 @@ struct MarkdownBlocks: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 4)
+        case let .callout(kind, title, body):
+            calloutCard(kind: kind, title: title, body: body)
+        case let .details(summary, body):
+            MarkdownDetailsCard(summary: summary, bodyText: body, baseURL: baseURL)
         case let .listItem(marker, text, depth):
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(verbatim: marker).foregroundStyle(.secondary)
-                Text(inline(text)).lineSpacing(4)
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                if marker == "☐" || marker == "☑" {
+                    Image(systemName: marker == "☑" ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(marker == "☑" ? Color.adaptiveAccent(colorScheme) : .secondary)
+                        .accessibilityHidden(true)
+                } else {
+                    Text(verbatim: marker).foregroundStyle(.secondary)
+                }
+                Text(inline(text))
+                    .strikethrough(marker == "☑", color: .secondary)
+                    .foregroundStyle(marker == "☑" ? .secondary : .primary)
+                    .lineSpacing(4)
             }
             .padding(.leading, Double(depth) * 16)
         case let .image(alt, source, link):
@@ -130,6 +145,43 @@ struct MarkdownBlocks: View {
         }
     }
 
+    private func calloutColor(_ kind: MarkdownBlock.CalloutKind) -> Color {
+        switch kind {
+        case .note: return .blue
+        case .tip: return Color.adaptiveAccent(colorScheme)
+        case .important: return .purple
+        case .warning: return .orange
+        case .caution: return .red
+        }
+    }
+
+    private func calloutCard(kind: MarkdownBlock.CalloutKind, title: String, body: String) -> some View {
+        let tint = calloutColor(kind)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: kind.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(tint)
+            }
+            if !body.isEmpty {
+                Text(inline(body))
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(4)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(colorScheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(tint.opacity(colorScheme == .dark ? 0.34 : 0.22), lineWidth: 1)
+        }
+    }
+
     private func imageURL(_ path: String) -> URL? {
         if path.hasPrefix("file://"), let local = URL(string: path), local.isFileURL {
             return local
@@ -178,6 +230,28 @@ struct MarkdownBlocks: View {
                 ProgressView().frame(maxWidth: .infinity).frame(height: 180)
             }
         }
+    }
+}
+
+private struct MarkdownDetailsCard: View {
+    let summary: String
+    let bodyText: String
+    let baseURL: URL
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            if !bodyText.isEmpty {
+                MarkdownBlocks(bodyText, baseURL: baseURL)
+                    .padding(.top, 8)
+            }
+        } label: {
+            Text(summary)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+        .padding(14)
+        .collectionSurface(radius: 14)
     }
 }
 

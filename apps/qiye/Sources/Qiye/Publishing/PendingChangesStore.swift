@@ -7,9 +7,19 @@ final class PendingChangesStore {
     private(set) var revision = 0
     private(set) var committedRevision = 0
     private(set) var isCommitting = false
+    private(set) var publishProgress: GitHubRepository.PublishProgress?
     private(set) var error: String?
     private(set) var lastCommitSHA: String?
     var count: Int { changes.count }
+
+    func pendingChange(forContentKey key: String) -> PendingChange? {
+        changes.last { $0.kind.contentKey == key }
+    }
+
+    func isInFlight(contentKey key: String) -> Bool {
+        guard isCommitting else { return false }
+        return changes.contains { $0.kind.contentKey == key && inFlightIDs.contains($0.id) }
+    }
 
     @ObservationIgnored private(set) var document = PublishingDocument()
     @ObservationIgnored private let imageDirectory: URL
@@ -373,17 +383,37 @@ final class PendingChangesStore {
         guard !isCommitting else { throw StagingFailure.alreadyCommitting }
         guard !changes.isEmpty else { throw StagingFailure.nothingToCommit }
         isCommitting = true
+        publishProgress = GitHubRepository.PublishProgress(
+            fraction: 0.04,
+            stage: "正在打包本地更改…",
+            detail: "\(changes.count) 项待同步",
+            completedSteps: 0,
+            totalSteps: max(1, changes.count)
+        )
         error = nil
         let snapshot = changes
         let ids = Set(snapshot.map(\.id))
         let newlyJournaled = ids.subtracting(document.unresolvedIDs)
         inFlightIDs = ids
-        defer { isCommitting = false; inFlightIDs = [] }
+        defer {
+            isCommitting = false
+            inFlightIDs = []
+            publishProgress = nil
+        }
         do {
             let assets = try assets(for: snapshot)
             // Journal before sending anything. An interrupted attempt remains retryable.
             try transaction { $0.unresolvedIDs.formUnion(ids) }
-            let sha = try await repository.publishBatch(message: "Publish from Qiye", assets: assets) { head in
+            let sha = try await repository.publishBatch(
+                message: "Publish from Qiye",
+                assets: assets,
+                onProgress: { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isCommitting else { return }
+                        self.publishProgress = progress
+                    }
+                }
+            ) { head in
                 try await self.buildBatch(snapshot: snapshot, repository: repository, head: head)
             }
             // Only acknowledge the captured IDs. New operations staged while awaiting

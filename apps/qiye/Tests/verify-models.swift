@@ -100,6 +100,29 @@ private func expect(_ condition: @autoclosure () -> Bool, _ reason: String) thro
         let reparsed = BlogPost.parse(serialized, path: post.path)
         try expect(reparsed.title == post.title && reparsed.description == post.description && reparsed.imageURL == post.imageURL,
                    "Serialized BlogPost did not round-trip cleanly")
-        print("PASS: contribution parsing, missing counts, calendar gaps/duplicates/leap day, workflow state, article frontmatter, serialization and images")
+
+        let taggedMarkdown = """
+        ---
+        title: "标签测试"
+        pubDate: 2026-12-03
+        description: "测试 YAML 数组与块列表标签"
+        author: "skqfly"
+        category: "Linux"
+        tags:
+          - SwiftUI
+          - 计算数学
+          - swiftui
+        image: {"url":"/logo.svg","alt":"logo"}
+        ---
+        > [!TIP]
+        > 测试提示卡片
+        """
+        let taggedPost = BlogPost.parse(taggedMarkdown, path: "src/content/posts/tagged.md")
+        try expect(taggedPost.tags == ["SwiftUI", "计算数学"], "YAML block tags did not deduplicate cleanly: \(taggedPost.tags)")
+        let serializedTagged = taggedPost.serializedMarkdown()
+        try expect(serializedTagged.contains("tags: [\"SwiftUI\", \"计算数学\"]"), "Serialized tags missing: \(serializedTagged)")
+        let roundTripTagged = BlogPost.parse(serializedTagged, path: taggedPost.path)
+        try expect(roundTripTagged.tags == ["SwiftUI", "计算数学"], "Inline JSON tags did not round-trip cleanly")
+        print("PASS: contribution parsing, missing counts, calendar gaps/duplicates/leap day, workflow state, article frontmatter, tags, serialization and images")
     }
 }

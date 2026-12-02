@@ -18,6 +18,14 @@ struct AccountScreen: View {
         library.blogs(in: .deleted).count + library.photos(in: .deleted).count + library.talks(in: .deleted).count
     }
 
+    private var appearanceLabel: String {
+        switch appearance {
+        case "light": "浅色"
+        case "dark": "深色"
+        default: "跟随系统"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -103,7 +111,13 @@ struct AccountScreen: View {
                     NavigationLink {
                         AppearanceSettingsScreen()
                     } label: {
-                        Label("外观与主题色", systemImage: "paintpalette")
+                        HStack {
+                            Label("外观", systemImage: "circle.lefthalf.filled")
+                            Spacer()
+                            Text(appearanceLabel)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     NavigationLink {
@@ -134,7 +148,7 @@ struct AccountScreen: View {
         }
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(30)
-        .tint(.primary)
+        .tint(Color.appAccent)
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         .task { await store.restore() }
     }

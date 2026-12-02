@@ -40,17 +40,31 @@ enum Haptics {
 
 // MARK: - Official iOS 26 / 27 Toolbar & Capsule Styles
 
+private struct ProminentGlassModifier: ViewModifier {
+    let isCircle: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(isCircle ? ButtonBorderShape.circle : .capsule)
+                .tint(Color.adaptiveAccent(colorScheme))
+                .foregroundStyle(isEnabled ? Color.adaptiveOnAccent(colorScheme) : Color.secondary)
+        } else {
+            content
+                .tint(Color.adaptiveAccent(colorScheme))
+        }
+    }
+}
+
 extension View {
     /// Official iOS 26+ prominent glass confirmation action for modal sheets and editors.
     @ViewBuilder
     func toolbarConfirmationStyle() -> some View {
-        if #available(iOS 26, *) {
-            buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .tint(Color.appAccent)
-        } else {
-            tint(Color.appAccent)
-        }
+        modifier(ProminentGlassModifier(isCircle: true))
     }
 
     /// Official iOS 26+ sub-header filter pill style using native `.glass` / `.glassProminent`
@@ -59,10 +73,8 @@ extension View {
     func nativeFilterCapsuleStyle(isSelected: Bool) -> some View {
         if #available(iOS 26, *) {
             if isSelected {
-                buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                modifier(ProminentGlassModifier(isCircle: false))
                     .controlSize(.small)
-                    .tint(Color.appAccent)
             } else {
                 buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
@@ -103,9 +115,10 @@ struct ContentActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let isDestructive = configuration.role == .destructive
         let isProminent = emphasis == .prominent && isEnabled
-        let accent = isDestructive ? Color.actionDestructive : Color.actionAccent
-        let foreground = !isEnabled ? Color(uiColor: .tertiaryLabel)
-            : isProminent ? .white
+        let accent = isDestructive ? Color.actionDestructive : Color.adaptiveAccent(colorScheme)
+        let prominentForeground: Color = isDestructive ? .white : Color.adaptiveOnAccent(colorScheme)
+        let foreground: Color = !isEnabled ? Color(uiColor: .tertiaryLabel)
+            : isProminent ? prominentForeground
             : colorScheme == .dark ? (isDestructive ? .actionDestructiveOnDark : .actionAccentOnDark) : accent
         let fill = emphasis == .borderless ? Color.clear
             : isProminent ? accent : Color(uiColor: .tertiarySystemFill)
@@ -121,7 +134,11 @@ struct ContentActionStyle: ButtonStyle {
                     .fill(fill)
                     .overlay {
                         if configuration.isPressed && isEnabled {
-                            Capsule().fill(Color.primary.opacity(0.08))
+                            Capsule().fill(
+                                isProminent
+                                    ? prominentForeground.opacity(0.14)
+                                    : Color.primary.opacity(0.08)
+                            )
                         }
                     }
                     .allowsHitTesting(false)

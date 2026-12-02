@@ -11,7 +11,7 @@ enum DashboardStyle {
     }
 
     static func accent(_ scheme: ColorScheme) -> Color {
-        Color.appAccent
+        Color.adaptiveAccent(scheme)
     }
 
     static func outline(_ scheme: ColorScheme) -> Color {
@@ -119,10 +119,10 @@ struct DashboardWorkflowRow: View {
 extension DashboardRunState {
     var color: Color {
         switch self {
-        case .success: return Color(red: 0.16, green: 0.65, blue: 0.45)
+        case .success: return Color.appAccent
         case .failure, .timedOut: return Color(red: 0.88, green: 0.28, blue: 0.28)
         case .running: return Color.appAccent
-        case .queued, .waiting, .actionRequired: return Color.orange
+        case .queued, .waiting, .actionRequired: return .secondary
         default: return .secondary
         }
     }

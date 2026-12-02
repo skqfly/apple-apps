@@ -161,10 +161,10 @@ struct ContributionCalendarView: View {
                         Text(day.count.map { $0.formatted() } ?? "—")
                             .font(.caption.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(day.hasActivity ? Color.white : Color.primary)
+                            .foregroundStyle(day.hasActivity ? Color.adaptiveOnAccent(colorScheme) : Color.primary)
                             .padding(.horizontal, 4)
                             .frame(minWidth: 30, minHeight: 30)
-                            .background(day.hasActivity ? Color.appAccent : tileFill(0), in: Capsule())
+                            .background(day.hasActivity ? Color.adaptiveAccent(colorScheme) : tileFill(0), in: Capsule())
                         Text(Self.weekdayFormatter.string(from: day.date))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -388,12 +388,12 @@ struct ContributionCalendarView: View {
     private func tileFill(_ level: Int) -> Color {
         let clampedLevel = min(max(level, 0), 4)
         guard clampedLevel > 0 else {
-            return Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.05)
+            return Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.055)
         }
-        let base = colorScheme == .dark ? Color.actionAccentOnDark : Color.actionAccent
+        let base = Color.adaptiveAccent(colorScheme)
         let ramp: [Double] = colorScheme == .dark
-            ? [0.28, 0.48, 0.72, 0.95]
-            : [0.24, 0.46, 0.70, 0.94]
+            ? [0.20, 0.42, 0.68, 0.95]
+            : [0.18, 0.40, 0.68, 0.94]
         return base.opacity(ramp[clampedLevel - 1])
     }
 

@@ -205,7 +205,7 @@ struct CollectionsScreen: View {
                             .font(.body.weight(.semibold))
                             .foregroundStyle(accent)
                             .frame(width: 36, height: 36)
-                            .background(Color.appAccent.opacity(colorScheme == .dark ? 0.22 : 0.10),
+                            .background(accent.opacity(colorScheme == .dark ? 0.12 : 0.06),
                                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .accessibilityHidden(true)
 
@@ -325,6 +325,7 @@ struct CollectionsScreen: View {
                     } label: {
                         Text("一键推送")
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
                     }
                     .nativeFilterCapsuleStyle(isSelected: true)
                     .disabled(pending.isCommitting)
@@ -338,12 +339,12 @@ struct CollectionsScreen: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .background(
-                Color.appAccent.opacity(colorScheme == .dark ? 0.18 : 0.08),
+                accent.opacity(colorScheme == .dark ? 0.10 : 0.05),
                 in: RoundedRectangle(cornerRadius: 13, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(accent.opacity(0.24), lineWidth: 0.8)
+                    .strokeBorder(accent.opacity(colorScheme == .dark ? 0.18 : 0.12), lineWidth: 0.8)
                     .allowsHitTesting(false)
             }
         }

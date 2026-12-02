@@ -25,9 +25,9 @@ struct RingProgressView: View {
     private var activeColor: Color {
         switch state {
         case .active: return Color.adaptiveAccent(colorScheme)
-        case .queued: return .orange
-        case .success: return Color(red: 0.18, green: 0.72, blue: 0.48)
-        case .failed: return .red
+        case .queued: return .secondary
+        case .success: return Color.adaptiveAccent(colorScheme)
+        case .failed: return colorScheme == .dark ? Color.actionDestructiveOnDark : Color.actionDestructive
         }
     }
 
@@ -151,12 +151,12 @@ struct PublishProgressBanner: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .background(
-            Color.appAccent.opacity(colorScheme == .dark ? 0.16 : 0.08),
+            accent.opacity(colorScheme == .dark ? 0.10 : 0.05),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(accent.opacity(0.24), lineWidth: 0.8)
+                .strokeBorder(accent.opacity(colorScheme == .dark ? 0.18 : 0.12), lineWidth: 0.8)
                 .allowsHitTesting(false)
         }
     }

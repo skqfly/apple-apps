@@ -36,7 +36,7 @@ struct SitePhotoPicker: View {
                                 .clipped().clipShape(.rect(cornerRadius: 7)).contentShape(.rect)
                                 .overlay(alignment: .topTrailing) {
                                     if let index = selected.firstIndex(of: photo.id) {
-                                        Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white).frame(width: 24, height: 24).background(Color.appAccent, in: .circle).padding(6)
+                                        Text("\(index + 1)").font(.caption.bold()).foregroundStyle(Color.appOnAccent).frame(width: 24, height: 24).background(Color.appAccent, in: .circle).padding(6)
                                     } else { Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.5).frame(width: 24, height: 24).padding(6) }
                                 }
                         }.buttonStyle(CollectionPressStyle()).accessibilityLabel("选择照片").accessibilityAddTraits(selected.contains(photo.id) ? .isSelected : [])

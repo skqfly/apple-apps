@@ -15,6 +15,7 @@ struct QiyeApp: App {
     var body: some Scene {
         WindowGroup {
             AppNavigationView()
+                .tint(Color.appAccent)
                 .preferredColorScheme(colorScheme)
         }
     }

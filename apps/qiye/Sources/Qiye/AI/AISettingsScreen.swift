@@ -32,14 +32,10 @@ struct AISettingsScreen: View {
                 HStack(spacing: 12) {
                     Image(systemName: "sparkles")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
                         .frame(width: 40, height: 40)
                         .background(
-                            LinearGradient(
-                                colors: [Color.appAccent, Color.purple.opacity(0.85)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
+                            Color.adaptiveAccent(colorScheme),
                             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
                         .accessibilityHidden(true)
@@ -74,10 +70,10 @@ struct AISettingsScreen: View {
                             } label: {
                                 Text(preset.name)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(selected ? .white : .primary)
+                                    .foregroundStyle(selected ? Color.adaptiveOnAccent(colorScheme) : .primary)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(selected ? Color.appAccent : Color.primary.opacity(0.06), in: Capsule())
+                                    .background(selected ? Color.adaptiveAccent(colorScheme) : Color.primary.opacity(0.06), in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }

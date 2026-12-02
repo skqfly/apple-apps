@@ -41,6 +41,7 @@ struct CollectionFilterChip: View {
     let isSelected: Bool
     let select: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button {
@@ -49,6 +50,7 @@ struct CollectionFilterChip: View {
         } label: {
             Text(title)
                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.adaptiveOnAccent(colorScheme) : Color.primary)
                 .padding(.horizontal, 4)
         }
         .nativeFilterCapsuleStyle(isSelected: isSelected)

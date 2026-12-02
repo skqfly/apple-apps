@@ -37,113 +37,175 @@ struct WebsiteSettingsScreen: View {
 
 struct AppearanceSettingsScreen: View {
     @AppStorage("appearance") private var appearance = "dark"
-    @State private var theme = AppTheme.shared
-    @State private var customColor: Color = AppTheme.shared.accentColor
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
-            Section("显示模式") {
-                Picker("外观模式", selection: $appearance) {
-                    Text("跟随系统").tag("system")
-                    Text("浅色").tag("light")
-                    Text("深色").tag("dark")
-                }
-                .pickerStyle(.inline)
-            }
-
             Section {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("预设颜色")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(Color.adaptiveAccent(colorScheme))
-                                .frame(width: 8, height: 8)
-                            Text(theme.selectedHex.uppercased())
-                                .font(.caption2.monospaced())
+                HStack(spacing: 16) {
+                    appearancePreviewCard(
+                        title: "浅色",
+                        value: "light",
+                        isDarkPreview: false
+                    )
+                    appearancePreviewCard(
+                        title: "深色",
+                        value: "dark",
+                        isDarkPreview: true
+                    )
+                }
+                .padding(.vertical, 10)
+
+                Button {
+                    selectAppearance("system")
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("跟随系统")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Text("自动随 iOS 浅色与深色外观切换")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                    }
-
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-                        ForEach(AppTheme.presets) { preset in
-                            Button {
-                                theme.selectPreset(preset)
-                                customColor = preset.color
-                            } label: {
-                                VStack(spacing: 6) {
-                                    ZStack {
-                                        Circle()
-                                            .fill(preset.color)
-                                            .frame(width: 44, height: 44)
-                                            .shadow(color: preset.color.opacity(0.32), radius: 4, y: 2)
-
-                                        if theme.selectedHex.uppercased() == preset.hex.uppercased() {
-                                            Circle()
-                                                .strokeBorder(Color.white, lineWidth: 2.6)
-                                                .frame(width: 38, height: 38)
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 14, weight: .bold))
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-
-                                    Text(preset.name)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(preset.name)
-                        }
-                    }
-                    .padding(.vertical, 4)
-
-                    Divider().padding(.vertical, 4)
-
-                    ColorPicker(selection: $customColor, supportsOpacity: false) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "paintpalette.fill")
+                        Spacer(minLength: 8)
+                        if appearance == "system" {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                                .font(.body)
-                            Text("自定义调色盘")
-                                .font(.subheadline.weight(.medium))
                         }
                     }
-                    .onChange(of: customColor) { _, newColor in
-                        theme.selectCustomColor(newColor)
-                    }
-
-                    if theme.selectedHex.uppercased() != AppTheme.presets[0].hex.uppercased() {
-                        Button {
-                            theme.resetToDefault()
-                            customColor = AppTheme.presets[0].color
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("恢复默认翡翠绿")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                                Spacer()
-                            }
-                        }
-                        .padding(.top, 4)
-                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 6)
+                .buttonStyle(.plain)
+                .accessibilityLabel("跟随系统")
+                .accessibilityAddTraits(appearance == "system" ? .isSelected : [])
             } header: {
-                Text("主题强调色")
+                Text("外观模式")
             } footer: {
-                Text("强调色会实时作用于首页 GitHub 热力图、筛选胶囊、分类标签与发布按钮；整体背景与卡片保持温润克制的中性层次。")
+                Text("栖页采用极简黑白灰单色设计：浅色模式以墨黑为主强调色，深色模式自动切换为冷白，保持纯净克制的阅读与创作体验。")
             }
         }
         .scrollContentBackground(.hidden)
         .appPageBackground()
-        .appNavigationTitle("外观与主题色")
+        .appNavigationTitle("外观")
+    }
+
+    private func selectAppearance(_ value: String) {
+        guard appearance != value else { return }
+        Haptics.selection()
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            appearance = value
+        }
+    }
+
+    private func appearancePreviewCard(title: String, value: String, isDarkPreview: Bool) -> some View {
+        let isSelected = appearance == value
+        let canvas = isDarkPreview
+            ? Color(red: 0.0667, green: 0.0706, blue: 0.0941)
+            : Color(red: 0.9882, green: 0.9882, blue: 0.9922)
+        let card = isDarkPreview
+            ? Color(red: 0.1059, green: 0.1137, blue: 0.1490)
+            : Color.white
+        let ink = isDarkPreview ? AppTheme.darkAccentColor : AppTheme.lightAccentColor
+        let onInk = isDarkPreview ? AppTheme.lightAccentColor : Color.white
+        let line = isDarkPreview ? Color.white.opacity(0.20) : Color.black.opacity(0.14)
+        let subtleLine = isDarkPreview ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+        let previewRamp: [Double] = [0.16, 0.38, 0.66, 0.94]
+
+        return Button {
+            selectAppearance(value)
+        } label: {
+            VStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 5) {
+                        Capsule()
+                            .fill(ink)
+                            .frame(width: 30, height: 6)
+                        Spacer()
+                        Circle()
+                            .fill(ink.opacity(0.16))
+                            .frame(width: 12, height: 12)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Capsule()
+                            .fill(ink.opacity(0.85))
+                            .frame(width: 48, height: 5)
+                        Capsule()
+                            .fill(line)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 4)
+                        Capsule()
+                            .fill(subtleLine)
+                            .frame(width: 64, height: 4)
+                    }
+                    .padding(9)
+                    .background(card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                isDarkPreview ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
+                                lineWidth: 0.75
+                            )
+                    }
+
+                    HStack(spacing: 4) {
+                        ForEach(0..<4, id: \.self) { idx in
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(ink.opacity(previewRamp[idx]))
+                                .frame(width: 9, height: 9)
+                        }
+                        Spacer()
+                        Capsule()
+                            .fill(ink)
+                            .frame(width: 24, height: 11)
+                            .overlay {
+                                Capsule()
+                                    .fill(onInk)
+                                    .frame(width: 10, height: 2.5)
+                            }
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity)
+                .background(canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            isSelected
+                                ? Color.adaptiveAccent(colorScheme)
+                                : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                            lineWidth: isSelected ? 2 : 1
+                        )
+                }
+
+                Text(title)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+
+                ZStack {
+                    if isSelected {
+                        Circle()
+                            .fill(Color.adaptiveAccent(colorScheme))
+                            .frame(width: 22, height: 22)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                    } else {
+                        Circle()
+                            .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.5)
+                            .frame(width: 22, height: 22)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

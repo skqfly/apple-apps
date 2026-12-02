@@ -33,6 +33,14 @@ struct TalksScreen: View {
 
     private var searchTerm: String { store.query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var hasActiveFilter: Bool {
+        statusFilter != nil || selectedTag != nil
+    }
+
+    private var editSwipeTint: Color {
+        colorScheme == .dark ? Color(white: 0.30) : Color(red: 0.12, green: 0.12, blue: 0.14)
+    }
+
     private var allTags: [String] {
         BlogPost.normalizeTags(library.visibleTalks().flatMap(\.tags)).sorted()
     }
@@ -54,10 +62,12 @@ struct TalksScreen: View {
 
     var body: some View {
         List {
-            filters
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+            if hasActiveFilter {
+                activeFilterBar
+                    .listRowInsets(EdgeInsets(top: 2, leading: 18, bottom: 4, trailing: 18))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
 
             if let progress = pending.publishProgress {
                 PublishProgressBanner(progress: progress)
@@ -160,17 +170,18 @@ struct TalksScreen: View {
             isPublishing: isPublishing,
             publishFraction: progressFraction,
             selectedTag: selectedTag,
-            canManage: canPublish,
             onTapTag: { tag in
                 Haptics.selection()
-                selectedTag = (selectedTag == tag ? nil : tag)
+                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                    selectedTag = (selectedTag == tag ? nil : tag)
+                }
             },
-            edit: { editing = post },
-            changeState: { newState in change(post, to: newState) },
-            delete: { deleting = post },
             imageZoom: imageZoom,
             openImage: { index in viewing = TalkGallerySelection(post: post, index: index) }
         )
+        .contextMenu {
+            talkMenuItems(for: post, state: state)
+        }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button {
                 Haptics.light()
@@ -178,7 +189,7 @@ struct TalksScreen: View {
             } label: {
                 Label("编辑", systemImage: "square.and.pencil")
             }
-            .tint(Color.appAccent)
+            .tint(editSwipeTint)
 
             Button {
                 change(post, to: state == .published ? .unpublished : .published)
@@ -219,11 +230,49 @@ struct TalksScreen: View {
             } label: {
                 Label("编辑", systemImage: "square.and.pencil")
             }
-            .tint(Color.appAccent)
+            .tint(editSwipeTint)
         }
         .listRowInsets(EdgeInsets(top: 7, leading: 18, bottom: 7, trailing: 18))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private func talkMenuItems(for post: TalkPost, state: ContentStatusFilter) -> some View {
+        Button {
+            Haptics.light()
+            editing = post
+        } label: {
+            Label("编辑", systemImage: "pencil")
+        }
+
+        if state == .published {
+            Button {
+                change(post, to: .unpublished)
+            } label: {
+                Label("下架到未发表", systemImage: "arrow.down.circle")
+            }
+        } else {
+            Button {
+                change(post, to: .published)
+            } label: {
+                Label("发表到网站", systemImage: "arrow.up.circle")
+            }
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deleting = post
+        } label: {
+            Label("移到回收站", systemImage: "trash")
+        }
+
+        if !canPublish {
+            Section {
+                Text("登录 GitHub 后可推送到线上网站")
+            }
+        }
     }
 
     @ViewBuilder
@@ -234,10 +283,14 @@ struct TalksScreen: View {
             ContentUnavailableView(
                 "没有包含 #\(selectedTag) 的说说",
                 systemImage: "number",
-                description: Text("点按「全部」或切换其他标签查看全部说说。")
+                description: Text("点按上方「清除」或右上角筛选菜单即可查看全部说说。")
             )
         } else if let statusFilter {
-            ContentUnavailableView("暂无\(statusFilter.title)的说说", systemImage: "text.bubble")
+            ContentUnavailableView(
+                "暂无\(statusFilter.title)的说说",
+                systemImage: "text.bubble",
+                description: Text("点按上方「清除」或右上角筛选菜单可切换状态。")
+            )
         } else {
             ContentUnavailableView(
                 "这里还没有说说",
@@ -247,41 +300,176 @@ struct TalksScreen: View {
         }
     }
 
-    private var filters: some View {
-        CollectionFilterBar {
-            CollectionFilterChip(title: "全部", isSelected: statusFilter == nil && selectedTag == nil) {
-                statusFilter = nil
-                selectedTag = nil
-            }
-            .accessibilityIdentifier("talk-filter-all")
+    private var activeFilterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if let statusFilter {
+                        activeFilterPill(title: statusFilter.title) {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                self.statusFilter = nil
+                            }
+                        }
+                    }
 
-            filterChip(.published)
-            filterChip(.unpublished)
-
-            if !allTags.isEmpty {
-                Divider()
-                    .frame(height: 16)
-                    .padding(.horizontal, 2)
-
-                ForEach(allTags, id: \.self) { tag in
-                    CollectionFilterChip(title: "#\(tag)", isSelected: selectedTag == tag) {
-                        selectedTag = (selectedTag == tag ? nil : tag)
+                    if let selectedTag {
+                        activeFilterPill(title: "#\(selectedTag)") {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                self.selectedTag = nil
+                            }
+                        }
                     }
                 }
             }
+
+            Button("清除") {
+                clearFilters()
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityIdentifier("talk-filter-clear")
         }
+        .padding(.vertical, 2)
     }
 
-    private func filterChip(_ status: ContentStatusFilter) -> some View {
-        CollectionFilterChip(title: status.title, isSelected: statusFilter == status) {
-            statusFilter = (statusFilter == status ? nil : status)
+    private func activeFilterPill(title: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.adaptiveAccent(colorScheme), in: Capsule())
         }
-        .accessibilityIdentifier("talk-filter-\(status.rawValue)")
+        .buttonStyle(CollectionPressStyle())
+        .accessibilityLabel("移除筛选：\(title)")
+    }
+
+    private func clearFilters() {
+        Haptics.selection()
+        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            statusFilter = nil
+            selectedTag = nil
+        }
     }
 
     @ToolbarContentBuilder
     private var composeToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { composeButton }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            filterMenu
+            composeButton
+        }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Section("发表状态") {
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = nil
+                    }
+                } label: {
+                    if statusFilter == nil {
+                        Label("全部", systemImage: "checkmark")
+                    } else {
+                        Text("全部")
+                    }
+                }
+                .accessibilityIdentifier("talk-filter-all")
+
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = (statusFilter == .published ? nil : .published)
+                    }
+                } label: {
+                    if statusFilter == .published {
+                        Label(ContentStatusFilter.published.title, systemImage: "checkmark")
+                    } else {
+                        Text(ContentStatusFilter.published.title)
+                    }
+                }
+                .accessibilityIdentifier("talk-filter-published")
+
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = (statusFilter == .unpublished ? nil : .unpublished)
+                    }
+                } label: {
+                    if statusFilter == .unpublished {
+                        Label(ContentStatusFilter.unpublished.title, systemImage: "checkmark")
+                    } else {
+                        Text(ContentStatusFilter.unpublished.title)
+                    }
+                }
+                .accessibilityIdentifier("talk-filter-unpublished")
+            }
+
+            if !allTags.isEmpty {
+                Section {
+                    Menu {
+                        Button {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                selectedTag = nil
+                            }
+                        } label: {
+                            if selectedTag == nil {
+                                Label("全部标签", systemImage: "checkmark")
+                            } else {
+                                Text("全部标签")
+                            }
+                        }
+
+                        ForEach(allTags, id: \.self) { tag in
+                            Button {
+                                Haptics.selection()
+                                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                    selectedTag = (selectedTag == tag ? nil : tag)
+                                }
+                            } label: {
+                                if selectedTag == tag {
+                                    Label("#\(tag)", systemImage: "checkmark")
+                                } else {
+                                    Text("#\(tag)")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(selectedTag.map { "标签：#\($0)" } ?? "标签", systemImage: "number")
+                    }
+                }
+            }
+
+            if hasActiveFilter {
+                Section {
+                    Button(role: .destructive) {
+                        clearFilters()
+                    } label: {
+                        Label("清除全部筛选", systemImage: "xmark.circle")
+                    }
+                }
+            }
+        } label: {
+            ToolbarActionIcon(
+                "筛选说说",
+                systemImage: hasActiveFilter
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease"
+            )
+        }
+        .accessibilityIdentifier("talk-filter-menu")
     }
 
     private var composeButton: some View {
@@ -348,11 +536,7 @@ private struct TalkTimelineRow: View {
     let isPublishing: Bool
     let publishFraction: Double
     let selectedTag: String?
-    let canManage: Bool
     let onTapTag: (String) -> Void
-    let edit: () -> Void
-    let changeState: (ContentStatusFilter) -> Void
-    let delete: () -> Void
     let imageZoom: Namespace.ID
     let openImage: (Int) -> Void
 
@@ -382,8 +566,6 @@ private struct TalkTimelineRow: View {
                             .foregroundStyle(Color.adaptiveAccent(colorScheme))
                         RingProgressView(progress: publishFraction, state: .active, size: 22)
                     }
-                } else {
-                    actionMenu
                 }
             }
 
@@ -397,6 +579,7 @@ private struct TalkTimelineRow: View {
 
             HStack(spacing: 6) {
                 statusBadge(for: state)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 if let pendingBadge, !isPublishing {
                     Text(pendingBadge)
@@ -405,6 +588,7 @@ private struct TalkTimelineRow: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 if !post.tags.isEmpty {
@@ -416,12 +600,14 @@ private struct TalkTimelineRow: View {
                                     onTapTag(tag)
                                 } label: {
                                     Text("#\(tag)")
-                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(active ? .white : Color.teal)
+                                        .font(.system(size: 11, weight: active ? .semibold : .medium, design: .rounded))
+                                        .foregroundStyle(active ? Color.adaptiveOnAccent(colorScheme) : .secondary)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
                                         .background(
-                                            active ? Color.teal : Color.teal.opacity(colorScheme == .dark ? 0.18 : 0.11),
+                                            active
+                                                ? Color.adaptiveAccent(colorScheme)
+                                                : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055),
                                             in: Capsule()
                                         )
                                 }
@@ -487,36 +673,6 @@ private struct TalkTimelineRow: View {
                 ? Color(red: 0.95, green: 0.45, blue: 0.45)
                 : Color(red: 0.82, green: 0.28, blue: 0.28)
         }
-    }
-
-    // MARK: - Action Menu
-
-    private var actionMenu: some View {
-        Menu {
-            Button("编辑", systemImage: "pencil", action: edit)
-            if state == .published {
-                Button("下架到未发表", systemImage: "arrow.down.circle") { changeState(.unpublished) }
-            } else {
-                Button("发表", systemImage: "arrow.up.circle") { changeState(.published) }
-            }
-            Button("移到回收站", systemImage: "trash", role: .destructive, action: delete)
-            if !canManage {
-                Section {
-                    Text("登录 GitHub 后可推送到线上网站")
-                }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 24)
-                .background(Color.primary.opacity(0.055), in: Capsule())
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("说说操作")
-        .accessibilityIdentifier("talk-actions-\(post.id)")
     }
 }
 

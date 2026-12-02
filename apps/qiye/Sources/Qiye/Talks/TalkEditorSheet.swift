@@ -255,16 +255,19 @@ struct TalkEditorSheet: View {
                     ForEach(detectedTags, id: \.self) { tag in
                         Text("#\(tag)")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.teal)
-                            .padding(.horizontal, 8)
+                            .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Color.teal.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
+                            .background(Color.adaptiveAccent(colorScheme), in: Capsule())
                     }
 
                     TextField("#添加标签", text: $newTagText)
                         .font(.caption)
-                        .frame(width: 84)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .frame(width: 90)
+                        .background(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055), in: Capsule())
                         .onSubmit { appendTagFromField() }
 
                     if !newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -281,7 +284,7 @@ struct TalkEditorSheet: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.055), in: Capsule())
+                        .background(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055), in: Capsule())
                         .buttonStyle(.plain)
                     }
                 }
@@ -450,6 +453,7 @@ struct TalkEditorSheet: View {
             }
         } label: {
             Label(title, systemImage: isSelected ? "checkmark" : "circle")
+                .foregroundStyle(isSelected ? Color.adaptiveOnAccent(colorScheme) : .primary)
                 .padding(.horizontal, 4)
         }
         .nativeFilterCapsuleStyle(isSelected: isSelected)

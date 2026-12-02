@@ -46,6 +46,14 @@ struct BlogScreen: View {
         store.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var hasActiveFilter: Bool {
+        statusFilter != nil || category != nil || selectedTag != nil
+    }
+
+    private var editSwipeTint: Color {
+        colorScheme == .dark ? Color(white: 0.30) : Color(red: 0.12, green: 0.12, blue: 0.14)
+    }
+
     private var posts: [BlogPost] {
         let base: [BlogPost]
         if let statusFilter {
@@ -74,10 +82,12 @@ struct BlogScreen: View {
 
     var body: some View {
         List {
-            filters
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+            if hasActiveFilter {
+                activeFilterBar
+                    .listRowInsets(EdgeInsets(top: 2, leading: AppPageLayout.horizontalInset, bottom: 4, trailing: AppPageLayout.horizontalInset))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
 
             if let progress = pending.publishProgress {
                 PublishProgressBanner(progress: progress)
@@ -139,30 +149,7 @@ struct BlogScreen: View {
         )
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Picker("排序", selection: $newestFirst) {
-                        Text("最新优先").tag(true)
-                        Text("最早优先").tag(false)
-                    }
-                    if !allTags.isEmpty {
-                        Section("按标签筛选") {
-                            Button {
-                                selectedTag = nil
-                            } label: {
-                                Label("全部标签", systemImage: selectedTag == nil ? "checkmark" : "number")
-                            }
-                            ForEach(allTags, id: \.self) { tag in
-                                Button {
-                                    selectedTag = (selectedTag == tag ? nil : tag)
-                                } label: {
-                                    Label("#\(tag)", systemImage: selectedTag == tag ? "checkmark" : "number")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    ToolbarActionIcon("排序与标签筛选", systemImage: "arrow.up.arrow.down")
-                }
+                filterMenu
 
                 Button {
                     Haptics.light()
@@ -281,20 +268,12 @@ struct BlogScreen: View {
                 state: state,
                 pendingBadge: pendingBadge,
                 isPublishing: isPublishing,
-                publishFraction: progressFraction,
-                reservesMenuSlot: true
+                publishFraction: progressFraction
             )
             .collectionZoomSource(id: post.id, namespace: articleTransition)
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityIdentifier("article-\(post.id)")
-        .overlay(alignment: .topTrailing) {
-            if !isPublishing {
-                articleActionMenu(for: post, state: state)
-                    .padding(.top, 10)
-                    .padding(.trailing, 10)
-            }
-        }
         .contextMenu {
             articleMenuItems(for: post, state: state)
         }
@@ -305,7 +284,7 @@ struct BlogScreen: View {
             } label: {
                 Label("编辑", systemImage: "square.and.pencil")
             }
-            .tint(Color.appAccent)
+            .tint(editSwipeTint)
 
             Button {
                 changeState(post, to: state == .published ? .unpublished : .published)
@@ -346,7 +325,7 @@ struct BlogScreen: View {
             } label: {
                 Label("编辑", systemImage: "square.and.pencil")
             }
-            .tint(Color.appAccent)
+            .tint(editSwipeTint)
         }
         .listRowInsets(EdgeInsets(top: 6, leading: AppPageLayout.horizontalInset, bottom: 6, trailing: AppPageLayout.horizontalInset))
         .listRowSeparator(.hidden)
@@ -361,82 +340,257 @@ struct BlogScreen: View {
             ContentUnavailableView(
                 "没有包含 #\(selectedTag) 的文章",
                 systemImage: "number",
-                description: Text("点按「全部」或切换其他标签即可恢复列表。")
+                description: Text("点按上方「清除」或右上角筛选菜单切换条件即可恢复列表。")
             )
         } else if let statusFilter {
             ContentUnavailableView(
                 "暂无\(statusFilter.title)文章",
                 systemImage: "doc.text",
-                description: Text(statusFilter == .unpublished ? "点击右上角 + 可使用 Markdown 模板新建草稿，或右滑已发表文章下架至此。" : "将草稿设为上架后即可出现在这里。")
+                description: Text(statusFilter == .unpublished ? "点击右上角 + 可使用 Markdown 模板新建草稿，或滑动已发表文章下架至此。" : "将草稿设为上架后即可出现在这里。")
             )
         } else {
             ContentUnavailableView(
                 category == nil ? "暂无博客" : "这个分类暂无博客",
                 systemImage: "doc.text",
-                description: Text(category == nil ? "点击右上角 + 开始撰写第一篇 Markdown 文章。" : "切换分类，查看其他文章。")
+                description: Text(category == nil ? "点击右上角 + 开始撰写第一篇 Markdown 文章。" : "点按上方「清除」或右上角筛选菜单切换分类。")
             )
         }
     }
 
-    private var filters: some View {
-        CollectionFilterBar {
-            CollectionFilterChip(title: "全部", isSelected: statusFilter == nil && category == nil && selectedTag == nil) {
-                statusFilter = nil
-                category = nil
-                selectedTag = nil
+    private var filterMenu: some View {
+        Menu {
+            Section("发表状态") {
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = nil
+                    }
+                } label: {
+                    if statusFilter == nil {
+                        Label("全部", systemImage: "checkmark")
+                    } else {
+                        Text("全部")
+                    }
+                }
+                .accessibilityIdentifier("blog-filter-all")
+
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = (statusFilter == .published ? nil : .published)
+                    }
+                } label: {
+                    if statusFilter == .published {
+                        Label(ContentStatusFilter.published.title, systemImage: "checkmark")
+                    } else {
+                        Text(ContentStatusFilter.published.title)
+                    }
+                }
+                .accessibilityIdentifier("blog-filter-published")
+
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        statusFilter = (statusFilter == .unpublished ? nil : .unpublished)
+                    }
+                } label: {
+                    if statusFilter == .unpublished {
+                        Label(ContentStatusFilter.unpublished.title, systemImage: "checkmark")
+                    } else {
+                        Text(ContentStatusFilter.unpublished.title)
+                    }
+                }
+                .accessibilityIdentifier("blog-filter-unpublished")
             }
-            .accessibilityIdentifier("blog-filter-all")
 
-            CollectionFilterChip(title: ContentStatusFilter.published.title, isSelected: statusFilter == .published) {
-                statusFilter = (statusFilter == .published ? nil : .published)
-            }
-            .accessibilityIdentifier("blog-filter-published")
+            if !categories.isEmpty || !allTags.isEmpty {
+                Section {
+                    if !categories.isEmpty {
+                        Menu {
+                            Button {
+                                Haptics.selection()
+                                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                    category = nil
+                                }
+                            } label: {
+                                if category == nil {
+                                    Label("全部分类", systemImage: "checkmark")
+                                } else {
+                                    Text("全部分类")
+                                }
+                            }
 
-            CollectionFilterChip(title: ContentStatusFilter.unpublished.title, isSelected: statusFilter == .unpublished) {
-                statusFilter = (statusFilter == .unpublished ? nil : .unpublished)
-            }
-            .accessibilityIdentifier("blog-filter-unpublished")
+                            ForEach(categories, id: \.self) { value in
+                                Button {
+                                    Haptics.selection()
+                                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                        category = (category == value ? nil : value)
+                                    }
+                                } label: {
+                                    if category == value {
+                                        Label(value, systemImage: "checkmark")
+                                    } else {
+                                        Text(value)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(category.map { "分类：\($0)" } ?? "分类", systemImage: "folder")
+                        }
+                    }
 
-            if !categories.isEmpty {
-                Divider()
-                    .frame(height: 16)
-                    .padding(.horizontal, 2)
+                    if !allTags.isEmpty {
+                        Menu {
+                            Button {
+                                Haptics.selection()
+                                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                    selectedTag = nil
+                                }
+                            } label: {
+                                if selectedTag == nil {
+                                    Label("全部标签", systemImage: "checkmark")
+                                } else {
+                                    Text("全部标签")
+                                }
+                            }
 
-                ForEach(categories, id: \.self) { value in
-                    CollectionFilterChip(title: value, isSelected: category == value) {
-                        category = (category == value ? nil : value)
+                            ForEach(allTags, id: \.self) { tag in
+                                Button {
+                                    Haptics.selection()
+                                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                        selectedTag = (selectedTag == tag ? nil : tag)
+                                    }
+                                } label: {
+                                    if selectedTag == tag {
+                                        Label("#\(tag)", systemImage: "checkmark")
+                                    } else {
+                                        Text("#\(tag)")
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(selectedTag.map { "标签：#\($0)" } ?? "标签", systemImage: "number")
+                        }
                     }
                 }
             }
 
-            if !allTags.isEmpty {
-                Divider()
-                    .frame(height: 16)
-                    .padding(.horizontal, 2)
+            Section("排序") {
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        newestFirst = true
+                    }
+                } label: {
+                    if newestFirst {
+                        Label("最新优先", systemImage: "checkmark")
+                    } else {
+                        Text("最新优先")
+                    }
+                }
 
-                ForEach(allTags, id: \.self) { tag in
-                    CollectionFilterChip(title: "#\(tag)", isSelected: selectedTag == tag) {
-                        selectedTag = (selectedTag == tag ? nil : tag)
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        newestFirst = false
+                    }
+                } label: {
+                    if !newestFirst {
+                        Label("最早优先", systemImage: "checkmark")
+                    } else {
+                        Text("最早优先")
                     }
                 }
             }
+
+            if hasActiveFilter {
+                Section {
+                    Button(role: .destructive) {
+                        clearFilters()
+                    } label: {
+                        Label("清除全部筛选", systemImage: "xmark.circle")
+                    }
+                }
+            }
+        } label: {
+            ToolbarActionIcon(
+                "筛选与排序",
+                systemImage: hasActiveFilter
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease"
+            )
         }
+        .accessibilityIdentifier("blog-filter-menu")
     }
 
-    private func articleActionMenu(for post: BlogPost, state: ContentStatusFilter) -> some View {
-        Menu {
-            articleMenuItems(for: post, state: state)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 28)
-                .background(Color.primary.opacity(0.05), in: Capsule())
-                .contentShape(Rectangle())
+    private var activeFilterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if let statusFilter {
+                        activeFilterPill(title: statusFilter.title) {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                self.statusFilter = nil
+                            }
+                        }
+                    }
+                    if let category {
+                        activeFilterPill(title: category) {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                self.category = nil
+                            }
+                        }
+                    }
+                    if let selectedTag {
+                        activeFilterPill(title: "#\(selectedTag)") {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                                self.selectedTag = nil
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button("清除") {
+                clearFilters()
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityIdentifier("blog-filter-clear")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("文章操作：\(post.title)")
-        .accessibilityIdentifier("blog-actions-\(post.id)")
+        .padding(.vertical, 2)
+    }
+
+    private func activeFilterPill(title: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+        }
+        .buttonStyle(CollectionPressStyle())
+        .accessibilityLabel("移除筛选：\(title)")
+    }
+
+    private func clearFilters() {
+        Haptics.selection()
+        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            statusFilter = nil
+            category = nil
+            selectedTag = nil
+        }
     }
 
     @ViewBuilder
@@ -507,12 +661,11 @@ struct ArticleCollectionCard: View {
     var pendingBadge: String? = nil
     var isPublishing: Bool = false
     var publishFraction: Double = 0
-    var reservesMenuSlot: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 7) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) { metadata }
@@ -520,9 +673,12 @@ struct ArticleCollectionCard: View {
                 }
                 Spacer(minLength: 4)
                 if isPublishing {
-                    RingProgressView(progress: publishFraction, state: .active, size: 22)
-                } else if reservesMenuSlot {
-                    Color.clear.frame(width: 30, height: 22)
+                    HStack(spacing: 6) {
+                        Text("推送中 \(Int((publishFraction * 100).rounded()))%")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                        RingProgressView(progress: publishFraction, state: .active, size: 22)
+                    }
                 }
             }
 
@@ -548,25 +704,45 @@ struct ArticleCollectionCard: View {
                 }
             }
 
-            if !post.tags.isEmpty {
-                HStack(spacing: 5) {
-                    ForEach(post.tags.prefix(3), id: \.self) { tag in
-                        Text("#\(tag)")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.teal)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.teal.opacity(colorScheme == .dark ? 0.18 : 0.11), in: Capsule())
-                    }
-                    if post.tags.count > 3 {
-                        Text("+\(post.tags.count - 3)")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
+            HStack(spacing: 6) {
+                statusBadge(for: state)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
+
+                if let pendingBadge, !isPublishing {
+                    Text(pendingBadge)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                }
+
+                if !post.tags.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(post.tags.prefix(3), id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055), in: Capsule())
+                        }
+                        if post.tags.count > 3 {
+                            Text("+\(post.tags.count - 3)")
+                                .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045), in: Capsule())
+                        }
                     }
                 }
+
+                Spacer(minLength: 0)
             }
         }
         .padding(16)
@@ -575,34 +751,11 @@ struct ArticleCollectionCard: View {
         .contentShape(.rect(cornerRadius: 20))
         .multilineTextAlignment(.leading)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("打开全文，向右滑可快捷操作")
+        .accessibilityHint("打开全文，左右滑可快捷操作")
     }
 
     @ViewBuilder
     private var metadata: some View {
-        if isPublishing {
-            Text("推送中 \(Int((publishFraction * 100).rounded()))%")
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2.5)
-                .background(Color.appAccent.opacity(colorScheme == .dark ? 0.22 : 0.12), in: Capsule())
-        } else if let pendingBadge {
-            Text(pendingBadge)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.orange)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2.5)
-                .background(Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
-        } else if state == .unpublished {
-            Text("未发表")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.orange)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2.5)
-                .background(Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
-        }
-
         if let category = post.category, !category.isEmpty {
             Text(category)
                 .font(.caption2.weight(.semibold))
@@ -610,7 +763,7 @@ struct ArticleCollectionCard: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2.5)
                 .background(
-                    Color.appAccent.opacity(colorScheme == .dark ? 0.20 : 0.10),
+                    Color.appAccent.opacity(colorScheme == .dark ? 0.16 : 0.08),
                     in: Capsule()
                 )
         }
@@ -622,6 +775,48 @@ struct ArticleCollectionCard: View {
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func statusBadge(for state: ContentStatusFilter) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(badgeColor(for: state))
+                .frame(width: 5.5, height: 5.5)
+
+            Text(state.title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(badgeColor(for: state))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            badgeColor(for: state).opacity(colorScheme == .dark ? 0.18 : 0.10),
+            in: Capsule()
+        )
+        .overlay {
+            Capsule()
+                .strokeBorder(badgeColor(for: state).opacity(colorScheme == .dark ? 0.35 : 0.22), lineWidth: 0.6)
+        }
+        .accessibilityLabel("状态：\(state.title)")
+        .accessibilityIdentifier("blog-status-badge-\(post.id)")
+    }
+
+    private func badgeColor(for state: ContentStatusFilter) -> Color {
+        switch state {
+        case .published:
+            return colorScheme == .dark
+                ? Color(red: 0.38, green: 0.86, blue: 0.66)
+                : Color(red: 0.12, green: 0.56, blue: 0.40)
+        case .unpublished:
+            return colorScheme == .dark
+                ? Color(red: 0.98, green: 0.68, blue: 0.28)
+                : Color(red: 0.90, green: 0.50, blue: 0.10)
+        case .deleted:
+            return colorScheme == .dark
+                ? Color(red: 0.95, green: 0.45, blue: 0.45)
+                : Color(red: 0.82, green: 0.28, blue: 0.28)
+        }
     }
 
     private func coverThumbnail(url: URL) -> some View {

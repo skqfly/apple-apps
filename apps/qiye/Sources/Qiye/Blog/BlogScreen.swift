@@ -16,6 +16,8 @@ struct BlogScreen: View {
     @State private var showingComposer = false
     @State private var editingPost: BlogPost?
     @State private var deletingPost: BlogPost?
+    @State private var showingNewCategoryAlert = false
+    @State private var newCategoryInput = ""
     @State private var notice: String?
     @Namespace private var articleTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,8 +36,26 @@ struct BlogScreen: View {
         return managed
     }
 
+    private var publishedPosts: [BlogPost] {
+        let managed = library.blogs(in: .published)
+        if managed.isEmpty && library.visibleBlogs().isEmpty && library.blogs(in: .deleted).isEmpty && !store.posts.isEmpty {
+            return store.posts
+        }
+        return managed
+    }
+
+    private var unpublishedPosts: [BlogPost] {
+        library.blogs(in: .unpublished)
+    }
+
+    private var allCount: Int { allVisiblePosts.count }
+    private var publishedCount: Int { publishedPosts.count }
+    private var unpublishedCount: Int { unpublishedPosts.count }
+
     private var categories: [String] {
-        Array(Set(allVisiblePosts.compactMap(\.category).filter { !$0.isEmpty })).sorted()
+        let custom = store.customCategories
+        let postCategories = allVisiblePosts.compactMap(\.category)
+        return BlogCategoryRegistry.mergedCategories(with: custom + postCategories)
     }
 
     private var allTags: [String] {
@@ -54,17 +74,40 @@ struct BlogScreen: View {
         colorScheme == .dark ? Color(white: 0.30) : Color(red: 0.12, green: 0.12, blue: 0.14)
     }
 
+    private func matchesCategory(_ postCategory: String?, target: String) -> Bool {
+        guard let raw = postCategory?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        return raw.caseInsensitiveCompare(target) == .orderedSame
+    }
+
+    private func postCount(inCategory target: String) -> Int {
+        allVisiblePosts.filter { matchesCategory($0.category, target: target) }.count
+    }
+
+    private func postCount(withTag tag: String) -> Int {
+        allVisiblePosts.filter { post in
+            post.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        }.count
+    }
+
     private var posts: [BlogPost] {
         let base: [BlogPost]
-        if let statusFilter {
-            base = library.blogs(in: statusFilter)
-        } else {
+        switch statusFilter {
+        case .published:
+            base = publishedPosts
+        case .unpublished:
+            base = unpublishedPosts
+        case .deleted:
+            base = library.blogs(in: .deleted)
+        case nil:
             base = allVisiblePosts
         }
         let search = searchTerm
         let filtered = base.filter { post in
-            let matchesCategory = category == nil || post.category == category
-            guard matchesCategory else { return false }
+            if let category, !matchesCategory(post.category, target: category) {
+                return false
+            }
             if let selectedTag {
                 guard post.tags.contains(where: { $0.caseInsensitiveCompare(selectedTag) == .orderedSame }) else {
                     return false
@@ -147,20 +190,7 @@ struct BlogScreen: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: "搜索文章标题、标签或正文"
         )
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                filterMenu
-
-                Button {
-                    Haptics.light()
-                    showingComposer = true
-                } label: {
-                    ToolbarActionIcon("新建文章", systemImage: "plus")
-                }
-                .accessibilityIdentifier("compose-blog")
-                .disabled(pending.isCommitting)
-            }
-        }
+        .toolbar { topBarToolbar }
         .navigationDestination(item: $selectedPost) { post in
             let detail = BlogDetailScreen(
                 post: post,
@@ -176,7 +206,9 @@ struct BlogScreen: View {
                 detail.collectionZoomDestination(id: post.id, namespace: articleTransition)
             }
         }
-        .sheet(isPresented: $showingComposer) {
+        .sheet(isPresented: $showingComposer, onDismiss: {
+            store.reloadCustomCategories()
+        }) {
             BlogEditorSheet(
                 post: nil,
                 library: library,
@@ -184,10 +216,13 @@ struct BlogScreen: View {
                 existingTags: allTags,
                 defaultAuthor: defaultAuthor
             ) { _, state in
+                store.reloadCustomCategories()
                 showNotice(state == .published ? "已保存文章并加入发布队列，可在首页一键推送" : "已保存为未发表草稿")
             }
         }
-        .sheet(item: $editingPost) { target in
+        .sheet(item: $editingPost, onDismiss: {
+            store.reloadCustomCategories()
+        }) { target in
             BlogEditorSheet(
                 post: target,
                 library: library,
@@ -195,8 +230,20 @@ struct BlogScreen: View {
                 existingTags: allTags,
                 defaultAuthor: defaultAuthor
             ) { _, state in
+                store.reloadCustomCategories()
                 showNotice(state == .published ? "已更新文章并加入发布队列，可在首页一键推送" : "已保存修改到未发表草稿")
             }
+        }
+        .alert("新建分类", isPresented: $showingNewCategoryAlert) {
+            TextField("输入分类名称", text: $newCategoryInput)
+            Button("取消", role: .cancel) {
+                newCategoryInput = ""
+            }
+            Button("创建") {
+                createCategoryFromInput()
+            }
+        } message: {
+            Text("新分类会保存到本地，可在文章编辑与筛选菜单中直接使用。")
         }
         .confirmationDialog(
             "移到回收站？",
@@ -218,9 +265,18 @@ struct BlogScreen: View {
             library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
         }
         .task {
+            store.reloadCustomCategories()
             library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
             await store.loadIfNeeded()
             library.syncBlogs(store.posts, authoritative: store.hasRemoteSnapshot)
+        }
+        .onAppear {
+            store.reloadCustomCategories()
+        }
+        .onChange(of: selectedPost?.id) { _, next in
+            if next == nil {
+                store.reloadCustomCategories()
+            }
         }
         .onChange(of: store.posts) { _, updated in
             library.syncBlogs(updated, authoritative: store.hasRemoteSnapshot)
@@ -357,150 +413,120 @@ struct BlogScreen: View {
         }
     }
 
+    @ToolbarContentBuilder
+    private var topBarToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            filterMenu
+            composeButton
+        }
+    }
+
+    private var composeButton: some View {
+        Button {
+            Haptics.light()
+            showingComposer = true
+        } label: {
+            ToolbarActionIcon("新建文章", systemImage: "plus")
+        }
+        .accessibilityLabel("新建文章")
+        .accessibilityIdentifier("compose-blog")
+        .disabled(pending.isCommitting)
+    }
+
+    private var filterMenuAccessibilityLabel: String {
+        var active: [String] = []
+        if let statusFilter { active.append(statusFilter.title) }
+        if let category { active.append(category) }
+        if let selectedTag { active.append("#\(selectedTag)") }
+        return active.isEmpty ? "筛选与排序" : "已筛选：\(active.joined(separator: "、"))"
+    }
+
     private var filterMenu: some View {
         Menu {
-            Section("发表状态") {
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        statusFilter = nil
-                    }
-                } label: {
-                    if statusFilter == nil {
-                        Label("全部", systemImage: "checkmark")
-                    } else {
-                        Text("全部")
-                    }
-                }
-                .accessibilityIdentifier("blog-filter-all")
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        statusFilter = (statusFilter == .published ? nil : .published)
-                    }
-                } label: {
-                    if statusFilter == .published {
-                        Label(ContentStatusFilter.published.title, systemImage: "checkmark")
-                    } else {
-                        Text(ContentStatusFilter.published.title)
-                    }
-                }
-                .accessibilityIdentifier("blog-filter-published")
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        statusFilter = (statusFilter == .unpublished ? nil : .unpublished)
-                    }
-                } label: {
-                    if statusFilter == .unpublished {
-                        Label(ContentStatusFilter.unpublished.title, systemImage: "checkmark")
-                    } else {
-                        Text(ContentStatusFilter.unpublished.title)
-                    }
-                }
-                .accessibilityIdentifier("blog-filter-unpublished")
+            Section("筛选状态") {
+                statusMenuButton(
+                    nil,
+                    title: "全部",
+                    count: allCount,
+                    systemImage: "square.grid.2x2",
+                    identifier: "blog-filter-all"
+                )
+                statusMenuButton(
+                    .published,
+                    title: ContentStatusFilter.published.title,
+                    count: publishedCount,
+                    systemImage: "checkmark.circle",
+                    identifier: "blog-filter-published"
+                )
+                statusMenuButton(
+                    .unpublished,
+                    title: ContentStatusFilter.unpublished.title,
+                    count: unpublishedCount,
+                    systemImage: "doc.badge.clock",
+                    identifier: "blog-filter-unpublished"
+                )
             }
 
-            if !categories.isEmpty || !allTags.isEmpty {
-                Section {
-                    if !categories.isEmpty {
-                        Menu {
-                            Button {
-                                Haptics.selection()
-                                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                                    category = nil
-                                }
-                            } label: {
-                                if category == nil {
-                                    Label("全部分类", systemImage: "checkmark")
-                                } else {
-                                    Text("全部分类")
-                                }
-                            }
+            Section("文章分类") {
+                Menu {
+                    categoryMenuButton(
+                        nil,
+                        title: "全部分类（\(allCount)）",
+                        systemImage: "square.grid.2x2"
+                    )
 
-                            ForEach(categories, id: \.self) { value in
-                                Button {
-                                    Haptics.selection()
-                                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                                        category = (category == value ? nil : value)
-                                    }
-                                } label: {
-                                    if category == value {
-                                        Label(value, systemImage: "checkmark")
-                                    } else {
-                                        Text(value)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(category.map { "分类：\($0)" } ?? "分类", systemImage: "folder")
-                        }
+                    ForEach(categories, id: \.self) { value in
+                        categoryMenuButton(
+                            value,
+                            title: "\(value)（\(postCount(inCategory: value))）",
+                            systemImage: "folder"
+                        )
                     }
+                } label: {
+                    Label(
+                        category.map { "\($0)（\(postCount(inCategory: $0))）" } ?? "全部分类（\(allCount)）",
+                        systemImage: "folder"
+                    )
+                }
 
-                    if !allTags.isEmpty {
-                        Menu {
-                            Button {
-                                Haptics.selection()
-                                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                                    selectedTag = nil
-                                }
-                            } label: {
-                                if selectedTag == nil {
-                                    Label("全部标签", systemImage: "checkmark")
-                                } else {
-                                    Text("全部标签")
-                                }
-                            }
+                Button {
+                    Haptics.light()
+                    newCategoryInput = ""
+                    showingNewCategoryAlert = true
+                } label: {
+                    Label("新建分类…", systemImage: "folder.badge.plus")
+                }
+                .accessibilityIdentifier("blog-add-category")
+            }
 
-                            ForEach(allTags, id: \.self) { tag in
-                                Button {
-                                    Haptics.selection()
-                                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                                        selectedTag = (selectedTag == tag ? nil : tag)
-                                    }
-                                } label: {
-                                    if selectedTag == tag {
-                                        Label("#\(tag)", systemImage: "checkmark")
-                                    } else {
-                                        Text("#\(tag)")
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(selectedTag.map { "标签：#\($0)" } ?? "标签", systemImage: "number")
+            if !allTags.isEmpty {
+                Section("标签") {
+                    Menu {
+                        tagMenuButton(
+                            nil,
+                            title: "全部标签",
+                            systemImage: "tag"
+                        )
+
+                        ForEach(allTags, id: \.self) { tag in
+                            tagMenuButton(
+                                tag,
+                                title: "#\(tag)（\(postCount(withTag: tag))）",
+                                systemImage: "number"
+                            )
                         }
+                    } label: {
+                        Label(
+                            selectedTag.map { "#\($0)（\(postCount(withTag: $0))）" } ?? "全部标签",
+                            systemImage: "number"
+                        )
                     }
                 }
             }
 
             Section("排序") {
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        newestFirst = true
-                    }
-                } label: {
-                    if newestFirst {
-                        Label("最新优先", systemImage: "checkmark")
-                    } else {
-                        Text("最新优先")
-                    }
-                }
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        newestFirst = false
-                    }
-                } label: {
-                    if !newestFirst {
-                        Label("最早优先", systemImage: "checkmark")
-                    } else {
-                        Text("最早优先")
-                    }
-                }
+                sortMenuButton(newest: true, title: "最新优先", systemImage: "arrow.down")
+                sortMenuButton(newest: false, title: "最早优先", systemImage: "arrow.up")
             }
 
             if hasActiveFilter {
@@ -520,7 +546,127 @@ struct BlogScreen: View {
                     : "line.3.horizontal.decrease"
             )
         }
+        .accessibilityLabel(filterMenuAccessibilityLabel)
         .accessibilityIdentifier("blog-filter-menu")
+    }
+
+    private func statusMenuButton(
+        _ target: ContentStatusFilter?,
+        title: String,
+        count: Int,
+        systemImage: String,
+        identifier: String
+    ) -> some View {
+        let isSelected = statusFilter == target
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                if let target {
+                    statusFilter = (statusFilter == target ? nil : target)
+                } else {
+                    statusFilter = nil
+                }
+            }
+        } label: {
+            Label(
+                "\(title)（\(count)）",
+                systemImage: isSelected ? "checkmark" : systemImage
+            )
+        }
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func categoryMenuButton(
+        _ target: String?,
+        title: String,
+        systemImage: String
+    ) -> some View {
+        let isSelected: Bool
+        if let target {
+            isSelected = category?.caseInsensitiveCompare(target) == .orderedSame
+        } else {
+            isSelected = category == nil
+        }
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                if let target {
+                    category = isSelected ? nil : target
+                } else {
+                    category = nil
+                }
+            }
+        } label: {
+            Label(
+                title,
+                systemImage: isSelected ? "checkmark" : systemImage
+            )
+        }
+    }
+
+    private func tagMenuButton(
+        _ target: String?,
+        title: String,
+        systemImage: String
+    ) -> some View {
+        let isSelected: Bool
+        if let target {
+            isSelected = selectedTag?.caseInsensitiveCompare(target) == .orderedSame
+        } else {
+            isSelected = selectedTag == nil
+        }
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                if let target {
+                    selectedTag = isSelected ? nil : target
+                } else {
+                    selectedTag = nil
+                }
+            }
+        } label: {
+            Label(
+                title,
+                systemImage: isSelected ? "checkmark" : systemImage
+            )
+        }
+    }
+
+    private func sortMenuButton(
+        newest: Bool,
+        title: String,
+        systemImage: String
+    ) -> some View {
+        let isSelected = newestFirst == newest
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                newestFirst = newest
+            }
+        } label: {
+            Label(
+                title,
+                systemImage: isSelected ? "checkmark" : systemImage
+            )
+        }
+    }
+
+    private func createCategoryFromInput() {
+        let trimmed = newCategoryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        newCategoryInput = ""
+        guard !trimmed.isEmpty else { return }
+
+        if let existing = categories.first(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            store.addCustomCategory(existing)
+            Haptics.selection()
+            showNotice("分类「\(existing)」已存在")
+            return
+        }
+
+        if let created = store.addCustomCategory(trimmed) {
+            Haptics.selection()
+            showNotice("已添加分类「\(created)」")
+        }
     }
 
     private var activeFilterBar: some View {

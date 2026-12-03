@@ -41,13 +41,35 @@ struct TalksScreen: View {
         colorScheme == .dark ? Color(white: 0.30) : Color(red: 0.12, green: 0.12, blue: 0.14)
     }
 
+    private var allVisibleTalks: [TalkPost] {
+        library.visibleTalks()
+    }
+
+    private var publishedCount: Int {
+        library.talks(in: .published).count
+    }
+
+    private var unpublishedCount: Int {
+        library.talks(in: .unpublished).count
+    }
+
+    private var allCount: Int {
+        allVisibleTalks.count
+    }
+
     private var allTags: [String] {
-        BlogPost.normalizeTags(library.visibleTalks().flatMap(\.tags)).sorted()
+        BlogPost.normalizeTags(allVisibleTalks.flatMap(\.tags)).sorted()
+    }
+
+    private func talkCount(withTag tag: String) -> Int {
+        allVisibleTalks.filter { post in
+            post.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        }.count
     }
 
     private var posts: [TalkPost] {
         let query = searchTerm
-        let visible = statusFilter.map { library.talks(in: $0) } ?? library.visibleTalks()
+        let visible = statusFilter.map { library.talks(in: $0) } ?? allVisibleTalks
         return visible.filter { post in
             if let selectedTag {
                 guard post.tags.contains(where: { $0.caseInsensitiveCompare(selectedTag) == .orderedSame }) else {
@@ -370,84 +392,60 @@ struct TalksScreen: View {
         }
     }
 
+    private var filterMenuAccessibilityLabel: String {
+        var active: [String] = []
+        if let statusFilter { active.append(statusFilter.title) }
+        if let selectedTag { active.append("#\(selectedTag)") }
+        return active.isEmpty ? "筛选说说" : "已筛选：\(active.joined(separator: "、"))"
+    }
+
     private var filterMenu: some View {
         Menu {
-            Section("发表状态") {
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        statusFilter = nil
-                    }
-                } label: {
-                    if statusFilter == nil {
-                        Label("全部", systemImage: "checkmark")
-                    } else {
-                        Text("全部")
-                    }
-                }
-                .accessibilityIdentifier("talk-filter-all")
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        statusFilter = (statusFilter == .published ? nil : .published)
-                    }
-                } label: {
-                    if statusFilter == .published {
-                        Label(ContentStatusFilter.published.title, systemImage: "checkmark")
-                    } else {
-                        Text(ContentStatusFilter.published.title)
-                    }
-                }
-                .accessibilityIdentifier("talk-filter-published")
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                        statusFilter = (statusFilter == .unpublished ? nil : .unpublished)
-                    }
-                } label: {
-                    if statusFilter == .unpublished {
-                        Label(ContentStatusFilter.unpublished.title, systemImage: "checkmark")
-                    } else {
-                        Text(ContentStatusFilter.unpublished.title)
-                    }
-                }
-                .accessibilityIdentifier("talk-filter-unpublished")
+            Section("筛选状态") {
+                statusMenuButton(
+                    nil,
+                    title: "全部",
+                    count: allCount,
+                    systemImage: "square.grid.2x2",
+                    identifier: "talk-filter-all"
+                )
+                statusMenuButton(
+                    .published,
+                    title: ContentStatusFilter.published.title,
+                    count: publishedCount,
+                    systemImage: "checkmark.circle",
+                    identifier: "talk-filter-published"
+                )
+                statusMenuButton(
+                    .unpublished,
+                    title: ContentStatusFilter.unpublished.title,
+                    count: unpublishedCount,
+                    systemImage: "doc.badge.clock",
+                    identifier: "talk-filter-unpublished"
+                )
             }
 
             if !allTags.isEmpty {
-                Section {
+                Section("标签") {
                     Menu {
-                        Button {
-                            Haptics.selection()
-                            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                                selectedTag = nil
-                            }
-                        } label: {
-                            if selectedTag == nil {
-                                Label("全部标签", systemImage: "checkmark")
-                            } else {
-                                Text("全部标签")
-                            }
-                        }
+                        tagMenuButton(
+                            nil,
+                            title: "全部标签",
+                            systemImage: "tag"
+                        )
 
                         ForEach(allTags, id: \.self) { tag in
-                            Button {
-                                Haptics.selection()
-                                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                                    selectedTag = (selectedTag == tag ? nil : tag)
-                                }
-                            } label: {
-                                if selectedTag == tag {
-                                    Label("#\(tag)", systemImage: "checkmark")
-                                } else {
-                                    Text("#\(tag)")
-                                }
-                            }
+                            tagMenuButton(
+                                tag,
+                                title: "#\(tag)（\(talkCount(withTag: tag))）",
+                                systemImage: "number"
+                            )
                         }
                     } label: {
-                        Label(selectedTag.map { "标签：#\($0)" } ?? "标签", systemImage: "number")
+                        Label(
+                            selectedTag.map { "#\($0)（\(talkCount(withTag: $0))）" } ?? "全部标签",
+                            systemImage: "number"
+                        )
                     }
                 }
             }
@@ -469,7 +467,62 @@ struct TalksScreen: View {
                     : "line.3.horizontal.decrease"
             )
         }
+        .accessibilityLabel(filterMenuAccessibilityLabel)
         .accessibilityIdentifier("talk-filter-menu")
+    }
+
+    private func statusMenuButton(
+        _ target: ContentStatusFilter?,
+        title: String,
+        count: Int,
+        systemImage: String,
+        identifier: String
+    ) -> some View {
+        let isSelected = statusFilter == target
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                if let target {
+                    statusFilter = (statusFilter == target ? nil : target)
+                } else {
+                    statusFilter = nil
+                }
+            }
+        } label: {
+            Label(
+                "\(title)（\(count)）",
+                systemImage: isSelected ? "checkmark" : systemImage
+            )
+        }
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func tagMenuButton(
+        _ target: String?,
+        title: String,
+        systemImage: String
+    ) -> some View {
+        let isSelected: Bool
+        if let target {
+            isSelected = selectedTag?.caseInsensitiveCompare(target) == .orderedSame
+        } else {
+            isSelected = selectedTag == nil
+        }
+        return Button {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                if let target {
+                    selectedTag = isSelected ? nil : target
+                } else {
+                    selectedTag = nil
+                }
+            }
+        } label: {
+            Label(
+                title,
+                systemImage: isSelected ? "checkmark" : systemImage
+            )
+        }
     }
 
     private var composeButton: some View {
@@ -477,7 +530,7 @@ struct TalksScreen: View {
             Haptics.light()
             composer = true
         } label: {
-            ToolbarActionIcon("写说说", systemImage: "plus.bubble")
+            ToolbarActionIcon("写说说", systemImage: "plus")
         }
         .accessibilityLabel("写说说")
         .accessibilityIdentifier("compose-talk")

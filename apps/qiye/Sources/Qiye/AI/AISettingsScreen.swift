@@ -25,17 +25,21 @@ struct AISettingsScreen: View {
     }
 
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
+    private var onAccent: Color { Color.adaptiveOnAccent(colorScheme) }
+    private var destructiveColor: Color {
+        colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
+    }
 
     var body: some View {
-        List {
+        Form {
             Section {
                 HStack(spacing: 12) {
                     Image(systemName: "sparkles")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                        .foregroundStyle(onAccent)
                         .frame(width: 40, height: 40)
                         .background(
-                            Color.adaptiveAccent(colorScheme),
+                            accent,
                             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
                         .accessibilityHidden(true)
@@ -44,7 +48,10 @@ struct AISettingsScreen: View {
                         HStack(spacing: 8) {
                             Text("AI 写作助手")
                                 .font(.headline)
-                            statusBadge
+                            MonochromeStatusPill(
+                                text: store.isConfigured ? "已配置" : "未配置",
+                                tone: store.isConfigured ? .accented : .subtle
+                            )
                         }
                         Text("兼容 OpenAI Chat Completions 协议（DeepSeek、OpenAI、硅基流动、自建代理等）")
                             .font(.caption)
@@ -53,8 +60,12 @@ struct AISettingsScreen: View {
                 }
                 .padding(.vertical, 4)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("常用服务商预设")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
                         ForEach(AIProviderPreset.presets) { preset in
                             let selected = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
                                 .lowercased()
@@ -69,17 +80,22 @@ struct AISettingsScreen: View {
                                 feedback = nil
                             } label: {
                                 Text(preset.name)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(selected ? Color.adaptiveOnAccent(colorScheme) : .primary)
+                                    .font(.caption.weight(selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .foregroundStyle(selected ? onAccent : .primary)
                                     .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? Color.adaptiveAccent(colorScheme) : Color.primary.opacity(0.06), in: Capsule())
+                                    .padding(.vertical, 5.5)
+                                    .background(
+                                        selected ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                        in: Capsule()
+                                    )
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? [.isSelected] : [])
                         }
                     }
-                    .padding(.vertical, 2)
                 }
+                .padding(.vertical, 4)
             }
 
             Section {
@@ -123,6 +139,7 @@ struct AISettingsScreen: View {
                         .autocorrectionDisabled()
 
                         Button {
+                            Haptics.selection()
                             revealKey.toggle()
                         } label: {
                             Image(systemName: revealKey ? "eye.slash" : "eye")
@@ -150,7 +167,9 @@ struct AISettingsScreen: View {
                     HStack(spacing: 8) {
                         Spacer()
                         if isTesting {
-                            ProgressView().controlSize(.small)
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.secondary)
                             Text("正在验证模型连接…")
                         } else {
                             Label("保存并测试连接", systemImage: "bolt.horizontal.circle.fill")
@@ -160,20 +179,39 @@ struct AISettingsScreen: View {
                 }
                 .contentActionStyle(.prominent, size: .large)
                 .disabled(isTesting)
+                .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
 
                 if let feedback {
-                    Label(feedback.text, systemImage: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(feedback.ok ? accent : .red)
+                    HStack(alignment: .top, spacing: 12) {
+                        MonochromeFormIcon(
+                            systemImage: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                            isDestructive: !feedback.ok
+                        )
+                        Text(feedback.text)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(feedback.ok ? accent : destructiveColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
                 }
 
                 if store.hasAPIKey {
-                    Button("清除已保存密钥", role: .destructive) {
+                    Button(role: .destructive) {
+                        Haptics.light()
                         confirmsClearKey = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            MonochromeFormIcon(systemImage: "trash", isDestructive: true)
+                            Text("清除已保存密钥")
+                                .foregroundStyle(destructiveColor)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
                     }
                 }
             }
         }
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("AI 写作助手")
@@ -181,11 +219,13 @@ struct AISettingsScreen: View {
             if isPresentedInSheet {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
+                        Haptics.light()
                         dismiss()
                     } label: {
                         ToolbarActionIcon("完成", systemImage: "checkmark")
                     }
                     .toolbarConfirmationStyle()
+                    .accessibilityLabel("完成")
                 }
             }
         }
@@ -197,18 +237,6 @@ struct AISettingsScreen: View {
             }
             Button("取消", role: .cancel) { }
         }
-    }
-
-    private var statusBadge: some View {
-        Text(store.isConfigured ? "已配置" : "未配置")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(store.isConfigured ? accent : .secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2.5)
-            .background(
-                (store.isConfigured ? Color.appAccent : Color.secondary).opacity(colorScheme == .dark ? 0.20 : 0.12),
-                in: Capsule()
-            )
     }
 
     private func saveAndTest() async {

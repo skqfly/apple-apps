@@ -8,11 +8,29 @@ struct GitHubLoginScreen: View {
     @FocusState private var tokenFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
+    private var destructiveColor: Color {
+        colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
+    }
+
     var body: some View {
         Form {
             if store.isSignedIn {
                 Section {
                     AccountProfileView(name: store.name, avatarURL: store.avatarURL)
+
+                    LabeledContent {
+                        MonochromeStatusPill(text: "已连接仓库", tone: .accented)
+                    } label: {
+                        HStack(spacing: 12) {
+                            MonochromeFormIcon(systemImage: "checkmark.shield")
+                            Text("授权状态")
+                                .foregroundStyle(.primary)
+                        }
+                    }
+
+                    FormInfoRow(title: "凭据存储", systemImage: "lock.shield", value: "仅本机钥匙串")
+                } header: {
+                    Text("当前账户")
                 }
 
                 Section {
@@ -20,12 +38,14 @@ struct GitHubLoginScreen: View {
                         Haptics.light()
                         confirmsLogout = true
                     } label: {
-                        HStack {
-                            Spacer()
+                        HStack(spacing: 12) {
+                            MonochromeFormIcon(systemImage: "rectangle.portrait.and.arrow.right", isDestructive: true)
                             Text("退出登录")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(destructiveColor)
                             Spacer()
                         }
+                        .contentShape(Rectangle())
                     }
                     .confirmationDialog("退出 GitHub 登录？", isPresented: $confirmsLogout, titleVisibility: .visible) {
                         Button("退出登录", role: .destructive) {
@@ -38,26 +58,49 @@ struct GitHubLoginScreen: View {
                 }
             } else {
                 Section {
-                    SecureField("GitHub Personal Access Token", text: $token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                        .privacySensitive()
-                        .focused($tokenFocused)
-                        .submitLabel(.go)
-                        .onSubmit(signIn)
-                        .disabled(store.isLoading)
-                        .accessibilityIdentifier("github-token-field")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Personal Access Token")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 8) {
+                            SecureField("GitHub Personal Access Token", text: $token)
+                                .font(.system(.callout, design: .monospaced))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.asciiCapable)
+                                .privacySensitive()
+                                .focused($tokenFocused)
+                                .submitLabel(.go)
+                                .onSubmit(signIn)
+                                .disabled(store.isLoading)
+                                .accessibilityIdentifier("github-token-field")
+
+                            if !token.isEmpty && !store.isLoading {
+                                Button {
+                                    Haptics.selection()
+                                    token = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("清除 Token")
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
 
                     Button {
                         signIn()
                     } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             Spacer()
                             if store.isLoading {
                                 ProgressView()
+                                    .controlSize(.small)
                                     .tint(.secondary)
-                                    .padding(.trailing, 6)
                                 Text("正在验证…")
                             } else {
                                 Label("验证并登录", systemImage: "arrow.right.circle.fill")
@@ -67,42 +110,54 @@ struct GitHubLoginScreen: View {
                     }
                     .contentActionStyle(.prominent, size: .large)
                     .disabled(store.isLoading || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
                 } header: {
                     Text("使用 Token 登录")
                 } footer: {
                     Text("仅登录 skqfly 账号；验证成功后保存在设备钥匙串中，不会上传或同步到云端。")
                 }
 
-                Section("创建 Token 指引") {
-                    Link("前往 GitHub 创建 Fine-grained Token", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
-                        .font(.subheadline.weight(.medium))
+                Section {
+                    FormExternalLinkRow(
+                        title: "前往 GitHub 创建 Fine-grained Token",
+                        subtitle: "github.com/settings/personal-access-tokens",
+                        systemImage: "key.viewfinder",
+                        destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!
+                    )
 
-                    Text("Resource owner 选择 skqfly，仅勾选 skqfly.github.io 仓库。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    Text("权限设置：Contents 选 Read and write，Actions 选 Read-only。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    guideStepRow(number: "1", text: "Resource owner 选择 skqfly，仅勾选 skqfly.github.io 仓库。")
+                    guideStepRow(number: "2", text: "权限设置：Contents 选 Read and write，Actions 选 Read-only。")
 
                     DisclosureGroup("也可以使用 Classic Token") {
-                        Link("创建 Classic Token", destination: URL(string: "https://github.com/settings/tokens/new?scopes=public_repo&description=Qiye")!)
-                            .font(.subheadline)
-                        Text("只需勾选 public_repo 权限范围。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        FormExternalLinkRow(
+                            title: "创建 Classic Token",
+                            subtitle: "仅需勾选 public_repo 权限范围",
+                            systemImage: "key",
+                            destination: URL(string: "https://github.com/settings/tokens/new?scopes=public_repo&description=Qiye")!
+                        )
                     }
+                    .font(.subheadline)
+                } header: {
+                    Text("创建 Token 指引")
                 }
             }
 
             if let error = store.error {
-                Section("提示") {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
+                Section {
+                    HStack(alignment: .top, spacing: 12) {
+                        MonochromeFormIcon(systemImage: "exclamationmark.triangle.fill", isDestructive: true)
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(destructiveColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text("提示")
                 }
             }
         }
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("GitHub 账户")
@@ -110,6 +165,27 @@ struct GitHubLoginScreen: View {
             token = ""
             loginTask?.cancel()
         }
+    }
+
+    private func guideStepRow(number: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(number)
+                .font(.caption2.weight(.bold).monospacedDigit())
+                .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                .frame(width: 22, height: 22)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                    in: Circle()
+                )
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
     }
 
     private func signIn() {

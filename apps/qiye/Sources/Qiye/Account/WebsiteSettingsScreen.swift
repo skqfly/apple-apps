@@ -1,39 +1,267 @@
 import SwiftUI
 
-struct WebsiteSettingsScreen: View {
-    @AppStorage("blogAuthor") private var author = "skqfly"
+// MARK: - Dynamic App Version Metadata
+
+enum AppVersionInfo {
+    static var shortVersion: String {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "—" : trimmed
+    }
+
+    static var buildNumber: String {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "—" : trimmed
+    }
+
+    static var displayTag: String {
+        shortVersion == "—" ? "—" : "v\(shortVersion)"
+    }
+
+    static var fullDisplay: String {
+        if shortVersion == "—" && buildNumber == "—" {
+            return "—"
+        }
+        if buildNumber == "—" {
+            return "版本 \(shortVersion)"
+        }
+        return "版本 \(shortVersion) (Build \(buildNumber))"
+    }
+}
+
+// MARK: - Unified Monochrome Grouped-Form Building Blocks
+
+struct MonochromeFormIcon: View {
+    let systemImage: String
+    var isProminent: Bool = false
+    var isDestructive: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        Form {
-            Section("网站与仓库") {
-                LabeledContent("站点域名", value: "mmddskq.top")
-                LabeledContent("内容仓库", value: "skqfly/skqfly.github.io")
-                LabeledContent("默认分支", value: "main")
-                Link("在浏览器打开网站", destination: URL(string: "https://mmddskq.top")!)
-            }
+        let accent = Color.adaptiveAccent(colorScheme)
+        let onAccent = Color.adaptiveOnAccent(colorScheme)
+        let foreground: Color = isDestructive
+            ? (colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive)
+            : isProminent ? onAccent : accent
+        let background: Color = isDestructive
+            ? Color.red.opacity(colorScheme == .dark ? 0.16 : 0.09)
+            : isProminent ? accent : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
 
-            Section("部署与提交记录") {
-                LabeledContent("博客文章", value: "GitHub · Markdown")
-                LabeledContent("说说与照片", value: "GitHub · 栖页发布")
-                Link("查看 GitHub Pages 部署流水线", destination: DashboardService.actionsURL)
-                Link("查看仓库提交历史", destination: URL(string: "https://github.com/skqfly/skqfly.github.io/commits/main")!)
-            }
+        Image(systemName: systemImage)
+            .font(.system(size: 13.5, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(foreground)
+            .frame(width: 28, height: 28)
+            .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
 
-            Section("博客署名") {
-                TextField("默认作者", text: $author)
-                Text("栖页从网站仓库读取文章。请在 GitHub 的 src/content/posts/ 目录维护 Markdown 正文。每次发布会在仓库生成一个原子提交，随后由 GitHub Pages 自动部署。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+struct MonochromeStatusPill: View {
+    enum Tone {
+        case subtle
+        case accented
+        case prominent
+        case destructive
+    }
 
-            Section("线上独立栏目") {
-                Link("作品项目页面", destination: URL(string: "https://mmddskq.top/projects")!)
-                Link("朋友与友链页面", destination: URL(string: "https://mmddskq.top/friends")!)
+    let text: String
+    var tone: Tone = .subtle
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let accent = Color.adaptiveAccent(colorScheme)
+        let onAccent = Color.adaptiveOnAccent(colorScheme)
+
+        Text(text)
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .foregroundStyle(foreground(accent: accent, onAccent: onAccent))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(background(accent: accent), in: Capsule())
+    }
+
+    private func foreground(accent: Color, onAccent: Color) -> Color {
+        switch tone {
+        case .subtle:
+            return .secondary
+        case .accented:
+            return accent
+        case .prominent:
+            return onAccent
+        case .destructive:
+            return colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
+        }
+    }
+
+    private func background(accent: Color) -> Color {
+        switch tone {
+        case .subtle:
+            return Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+        case .accented:
+            return Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.085)
+        case .prominent:
+            return accent
+        case .destructive:
+            return Color.red.opacity(colorScheme == .dark ? 0.18 : 0.10)
+        }
+    }
+}
+
+struct FormInfoRow: View {
+    let title: String
+    let systemImage: String
+    let value: String
+    var isMonospaced: Bool = false
+    var isMonospacedDigit: Bool = false
+
+    var body: some View {
+        LabeledContent {
+            Text(value)
+                .font(valueFont)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } label: {
+            HStack(spacing: 12) {
+                MonochromeFormIcon(systemImage: systemImage)
+                Text(title)
+                    .foregroundStyle(.primary)
             }
         }
+    }
+
+    private var valueFont: Font {
+        if isMonospaced {
+            return .subheadline.monospaced()
+        }
+        if isMonospacedDigit {
+            return .subheadline.monospacedDigit()
+        }
+        return .subheadline
+    }
+}
+
+struct FormExternalLinkRow: View {
+    let title: String
+    var subtitle: String? = nil
+    let systemImage: String
+    let destination: URL
+
+    var body: some View {
+        Link(destination: destination) {
+            HStack(spacing: 12) {
+                MonochromeFormIcon(systemImage: systemImage)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+    }
+}
+
+// MARK: - Website Settings
+
+struct WebsiteSettingsScreen: View {
+    @AppStorage("blogAuthor") private var author = "skqfly"
+
+    var body: some View {
+        Form {
+            Section {
+                FormInfoRow(title: "站点域名", systemImage: "globe", value: "mmddskq.top", isMonospaced: true)
+                FormInfoRow(title: "内容仓库", systemImage: "shippingbox", value: "skqfly/skqfly.github.io", isMonospaced: true)
+                FormInfoRow(title: "默认分支", systemImage: "arrow.triangle.branch", value: "main", isMonospaced: true)
+                FormExternalLinkRow(
+                    title: "在浏览器打开网站",
+                    subtitle: "mmddskq.top",
+                    systemImage: "safari",
+                    destination: URL(string: "https://mmddskq.top")!
+                )
+            } header: {
+                Text("网站与仓库")
+            }
+
+            Section {
+                FormInfoRow(title: "博客文章", systemImage: "doc.text", value: "GitHub · Markdown")
+                FormInfoRow(title: "说说与照片", systemImage: "photo.on.rectangle", value: "GitHub · 栖页发布")
+                FormExternalLinkRow(
+                    title: "查看 GitHub Pages 部署流水线",
+                    subtitle: "GitHub Actions",
+                    systemImage: "bolt.horizontal.circle",
+                    destination: DashboardService.actionsURL
+                )
+                FormExternalLinkRow(
+                    title: "查看仓库提交历史",
+                    subtitle: "commits/main",
+                    systemImage: "clock.arrow.circlepath",
+                    destination: URL(string: "https://github.com/skqfly/skqfly.github.io/commits/main")!
+                )
+            } header: {
+                Text("部署与提交记录")
+            }
+
+            Section {
+                HStack(spacing: 12) {
+                    MonochromeFormIcon(systemImage: "person.text.rectangle")
+                    Text("默认作者")
+                        .foregroundStyle(.primary)
+                        .fixedSize()
+                    Spacer(minLength: 12)
+                    TextField("默认作者", text: $author)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+            } header: {
+                Text("博客署名")
+            } footer: {
+                Text("栖页从网站仓库读取文章。请在 GitHub 的 src/content/posts/ 目录维护 Markdown 正文。每次发布会在仓库生成一个原子提交，随后由 GitHub Pages 自动部署。")
+            }
+
+            Section {
+                FormExternalLinkRow(
+                    title: "作品项目页面",
+                    subtitle: "mmddskq.top/projects",
+                    systemImage: "square.grid.2x2",
+                    destination: URL(string: "https://mmddskq.top/projects")!
+                )
+                FormExternalLinkRow(
+                    title: "朋友与友链页面",
+                    subtitle: "mmddskq.top/friends",
+                    systemImage: "person.2",
+                    destination: URL(string: "https://mmddskq.top/friends")!
+                )
+            } header: {
+                Text("线上独立栏目")
+            }
+        }
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("网站与部署信息")
     }
 }
+
+// MARK: - Appearance Settings
 
 struct AppearanceSettingsScreen: View {
     @AppStorage("appearance") private var appearance = "dark"
@@ -61,6 +289,10 @@ struct AppearanceSettingsScreen: View {
                     selectAppearance("system")
                 } label: {
                     HStack(spacing: 12) {
+                        MonochromeFormIcon(
+                            systemImage: "circle.lefthalf.filled",
+                            isProminent: appearance == "system"
+                        )
                         VStack(alignment: .leading, spacing: 2) {
                             Text("跟随系统")
                                 .font(.body)
@@ -87,6 +319,7 @@ struct AppearanceSettingsScreen: View {
                 Text("栖页采用极简黑白灰单色设计：浅色模式以墨黑为主强调色，深色模式自动切换为冷白，保持纯净克制的阅读与创作体验。")
             }
         }
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("外观")
@@ -209,18 +442,86 @@ struct AppearanceSettingsScreen: View {
     }
 }
 
+// MARK: - About Qiye
+
 struct AppInformationScreen: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let accent = Color.adaptiveAccent(colorScheme)
+        let onAccent = Color.adaptiveOnAccent(colorScheme)
+
         Form {
             Section {
-                LabeledContent("名称", value: "栖页 Qiye")
-                LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                VStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(accent)
+                            .frame(width: 68, height: 68)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(
+                                        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.08),
+                                        lineWidth: 0.75
+                                    )
+                            }
+                            .shadow(
+                                color: colorScheme == .dark ? .clear : Color.black.opacity(0.10),
+                                radius: 12, y: 5
+                            )
+
+                        Image(systemName: "text.book.closed.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(onAccent)
+                    }
+                    .accessibilityHidden(true)
+
+                    VStack(spacing: 4) {
+                        Text("栖页")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.primary)
+
+                        Text("极简个人站点写作与内容管理")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    MonochromeStatusPill(text: AppVersionInfo.fullDisplay, tone: .subtle)
+                        .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 4, trailing: 16))
             }
+
             Section {
-                Link("应用源码", destination: URL(string: "https://github.com/skqfly/apple-apps")!)
-                Link("个人网站", destination: URL(string: "https://mmddskq.top")!)
+                FormInfoRow(title: "名称", systemImage: "app.badge", value: "栖页 Qiye")
+                FormInfoRow(title: "版本", systemImage: "tag", value: AppVersionInfo.shortVersion, isMonospacedDigit: true)
+                FormInfoRow(title: "构建号", systemImage: "hammer", value: AppVersionInfo.buildNumber, isMonospacedDigit: true)
+            } header: {
+                Text("应用信息")
+            }
+
+            Section {
+                FormExternalLinkRow(
+                    title: "应用源码",
+                    subtitle: "github.com/skqfly/apple-apps",
+                    systemImage: "chevron.left.forwardslash.chevron.right",
+                    destination: URL(string: "https://github.com/skqfly/apple-apps")!
+                )
+                FormExternalLinkRow(
+                    title: "个人网站",
+                    subtitle: "mmddskq.top",
+                    systemImage: "globe",
+                    destination: URL(string: "https://mmddskq.top")!
+                )
+            } header: {
+                Text("相关链接")
             }
         }
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("关于栖页")

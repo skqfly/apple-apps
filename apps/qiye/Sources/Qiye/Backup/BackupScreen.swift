@@ -8,12 +8,14 @@ struct BackupScreen: View {
     let isSyncingOffline: Bool
     let refreshOffline: () async -> Void
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showsFolderExporter = false
     @State private var showsImporter = false
     @State private var exportFolderURL: URL?
     @State private var message: String?
     @State private var showsMessage = false
     @State private var isWorking = false
+    @State private var revealPassword = false
 
     @AppStorage("webdavURL") private var webdavURL = ""
     @AppStorage("webdavUsername") private var webdavUsername = ""
@@ -23,19 +25,59 @@ struct BackupScreen: View {
     private let keychain = WebDAVKeychain()
     private let service = BackupService()
 
+    private var destructiveColor: Color {
+        colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
+    }
+
     var body: some View {
         Form {
             Section {
                 if isSyncingOffline {
-                    Label("正在保存网站内容…", systemImage: "arrow.triangle.2.circlepath")
+                    HStack(spacing: 12) {
+                        MonochromeFormIcon(systemImage: "arrow.triangle.2.circlepath")
+                        Text("正在保存网站内容…")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                 } else if let offlineError {
-                    Text(offlineError).foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 12) {
+                        MonochromeFormIcon(systemImage: "exclamationmark.triangle.fill", isDestructive: true)
+                        Text(offlineError)
+                            .font(.subheadline)
+                            .foregroundStyle(destructiveColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
                 } else {
-                    Label(offlineWebsite == nil ? "尚未保存网站内容" : "已保存网站内容", systemImage: "internaldrive")
+                    HStack(spacing: 12) {
+                        MonochromeFormIcon(
+                            systemImage: "internaldrive",
+                            isProminent: offlineWebsite != nil
+                        )
+                        Text(offlineWebsite == nil ? "尚未保存网站内容" : "已保存网站内容")
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        MonochromeStatusPill(
+                            text: offlineWebsite == nil ? "未同步" : "就绪",
+                            tone: offlineWebsite == nil ? .subtle : .accented
+                        )
+                    }
                 }
+
                 if canSyncWebsite {
-                    Button("更新离线副本", systemImage: "arrow.clockwise") {
+                    Button {
+                        Haptics.light()
                         Task { await refreshOffline() }
+                    } label: {
+                        HStack(spacing: 12) {
+                            MonochromeFormIcon(systemImage: "arrow.clockwise")
+                            Text("更新离线副本")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
                     }
                     .disabled(isSyncingOffline || isWorking)
                 }
@@ -47,15 +89,30 @@ struct BackupScreen: View {
 
             Section {
                 Button {
+                    Haptics.light()
                     Task { await exportToFiles() }
                 } label: {
-                    Label("导出备份到文件", systemImage: "square.and.arrow.up")
+                    HStack(spacing: 12) {
+                        MonochromeFormIcon(systemImage: "square.and.arrow.up")
+                        Text("导出备份到文件")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .disabled(isWorking)
+
                 Button {
+                    Haptics.light()
                     showsImporter = true
                 } label: {
-                    Label("从文件恢复备份", systemImage: "square.and.arrow.down")
+                    HStack(spacing: 12) {
+                        MonochromeFormIcon(systemImage: "square.and.arrow.down")
+                        Text("从文件恢复备份")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .disabled(isWorking)
             } header: {
@@ -65,17 +122,71 @@ struct BackupScreen: View {
             }
 
             Section {
-                TextField("https://dav.example.com/dav/", text: $webdavURL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("用户名", text: $webdavUsername)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("密码", text: $webdavPassword)
-                TextField("备份文件夹名", text: $webdavFolderName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("服务器地址")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("https://dav.example.com/dav/", text: $webdavURL)
+                        .font(.system(.callout, design: .monospaced))
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("用户名")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("输入 WebDAV 用户名", text: $webdavUsername)
+                        .font(.system(.callout, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("密码（仅存本机钥匙串）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Group {
+                            if revealPassword {
+                                TextField("输入 WebDAV 密码", text: $webdavPassword)
+                            } else {
+                                SecureField("输入 WebDAV 密码", text: $webdavPassword)
+                            }
+                        }
+                        .font(.system(.callout, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                        Button {
+                            Haptics.selection()
+                            revealPassword.toggle()
+                        } label: {
+                            Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(revealPassword ? "隐藏密码" : "显示密码")
+                    }
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("备份文件夹名")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("上传后自动记住文件夹名", text: $webdavFolderName)
+                        .font(.system(.callout, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .padding(.vertical, 2)
             } header: {
                 Text("WebDAV")
             } footer: {
@@ -84,26 +195,45 @@ struct BackupScreen: View {
 
             Section {
                 Button {
+                    Haptics.light()
                     Task { await uploadToWebDAV() }
                 } label: {
-                    Label("上传备份到 WebDAV", systemImage: "arrow.up.circle")
+                    HStack(spacing: 12) {
+                        MonochromeFormIcon(systemImage: "arrow.up.circle")
+                        Text("上传备份到 WebDAV")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .disabled(isWorking)
+
                 Button {
+                    Haptics.light()
                     Task { await downloadFromWebDAV() }
                 } label: {
-                    Label("从 WebDAV 下载并恢复", systemImage: "arrow.down.circle")
+                    HStack(spacing: 12) {
+                        MonochromeFormIcon(systemImage: "arrow.down.circle")
+                        Text("从 WebDAV 下载并恢复")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .disabled(isWorking)
-            }
 
-            if isWorking {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("正在处理…").font(.subheadline).foregroundStyle(.secondary)
+                if isWorking {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("正在处理…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
+        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("备份与恢复")

@@ -5,12 +5,12 @@ struct TrashScreen: View {
     let library: ContentLibraryStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var filter: TrashFilter = .all
-    @State private var confirmsPurgeAll = false
-    @State private var blogToPurge: BlogPost?
-    @State private var photoToPurge: WebsitePhoto?
-    @State private var talkToPurge: TalkPost?
+    @State private var purgeTarget: PurgeConfirmation?
+    @State private var isPurgeAlertPresented = false
     @State private var notice: String?
+    @State private var noticeTask: Task<Void, Never>?
 
     enum TrashFilter: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -18,6 +18,51 @@ struct TrashScreen: View {
         case photos = "照片"
         case talks = "说说"
         var id: String { rawValue }
+
+        var systemImage: String {
+            switch self {
+            case .all: return "square.grid.2x2"
+            case .blogs: return "doc.text"
+            case .photos: return "photo"
+            case .talks: return "text.bubble"
+            }
+        }
+    }
+
+    private enum PurgeConfirmation {
+        case all(Int)
+        case blog(BlogPost)
+        case photo(WebsitePhoto)
+        case talk(TalkPost)
+
+        var title: String {
+            switch self {
+            case .all: return "确定清空回收站？"
+            case .blog: return "彻底删除这篇文章？"
+            case .photo: return "彻底删除这张照片？"
+            case .talk: return "彻底删除这条说说？"
+            }
+        }
+
+        var confirmTitle: String {
+            switch self {
+            case .all: return "清空全部内容"
+            case .blog, .photo, .talk: return "彻底删除"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .all(let count):
+                return "将彻底删除回收站里的 \(count) 项内容，此操作无法撤销。"
+            case .blog:
+                return "文章草稿及其本地图片将永久抹除，无法再恢复。"
+            case .photo:
+                return "照片将从本地永久抹除，无法再恢复。"
+            case .talk:
+                return "说说及其本地图片将永久抹除，无法再恢复。"
+            }
+        }
     }
 
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
@@ -57,12 +102,32 @@ struct TrashScreen: View {
         (filter == .all || filter == .talks) ? deletedTalks : []
     }
 
+    private var lastVisibleSection: TrashFilter? {
+        if !filteredTalks.isEmpty { return .talks }
+        if !filteredPhotos.isEmpty { return .photos }
+        if !filteredBlogs.isEmpty { return .blogs }
+        return nil
+    }
+
+    private var rowLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+    }
+
     var body: some View {
         List {
             if totalCount == 0 {
                 emptyStateSection
             } else {
-                filterSection
+                if filter != .all {
+                    Section {
+                        activeFilterBar
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
 
                 if filteredBlogs.isEmpty && filteredPhotos.isEmpty && filteredTalks.isEmpty {
                     filteredEmptySection
@@ -99,97 +164,130 @@ struct TrashScreen: View {
         }
         .toolbar {
             if totalCount > 0 {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    filterMenu
+
                     Button(role: .destructive) {
                         Haptics.medium()
-                        confirmsPurgeAll = true
+                        confirmPurge(.all(totalCount))
                     } label: {
                         ToolbarActionIcon("清空", systemImage: "trash")
                     }
+                    .accessibilityIdentifier("trash-purge-all")
                 }
             }
         }
-        .confirmationDialog("确定清空回收站？", isPresented: $confirmsPurgeAll, titleVisibility: .visible) {
-            Button("清空全部内容", role: .destructive) {
-                purgeAll()
-            }
+        .alert(
+            purgeTarget?.title ?? "确定清空回收站？",
+            isPresented: $isPurgeAlertPresented,
+            presenting: purgeTarget
+        ) { target in
             Button("取消", role: .cancel) { }
-        } message: {
-            Text("将彻底删除回收站里的 \(totalCount) 项内容，此操作无法撤销。")
-        }
-        .confirmationDialog("彻底删除这篇文章？", isPresented: Binding(get: { blogToPurge != nil }, set: { if !$0 { blogToPurge = nil } }), titleVisibility: .visible) {
-            Button("彻底删除", role: .destructive) {
-                if let blog = blogToPurge {
-                    purge(blog: blog)
-                }
-                blogToPurge = nil
+            Button(target.confirmTitle, role: .destructive) {
+                performPurge(target)
             }
-        } message: {
-            Text("文章草稿及其本地图片将永久抹除，无法再恢复。")
+        } message: { target in
+            Text(target.message)
         }
-        .confirmationDialog("彻底删除这张照片？", isPresented: Binding(get: { photoToPurge != nil }, set: { if !$0 { photoToPurge = nil } }), titleVisibility: .visible) {
-            Button("彻底删除", role: .destructive) {
-                if let photo = photoToPurge {
-                    purge(photo: photo)
-                }
-                photoToPurge = nil
+        .onChange(of: totalCount) { _, next in
+            if next == 0 && filter != .all {
+                filter = .all
             }
-        } message: {
-            Text("照片将从本地永久抹除，无法再恢复。")
         }
-        .confirmationDialog("彻底删除这条说说？", isPresented: Binding(get: { talkToPurge != nil }, set: { if !$0 { talkToPurge = nil } }), titleVisibility: .visible) {
-            Button("彻底删除", role: .destructive) {
-                if let talk = talkToPurge {
-                    purge(talk: talk)
-                }
-                talkToPurge = nil
-            }
-        } message: {
-            Text("说说及其本地图片将永久抹除，无法再恢复。")
+        .onDisappear {
+            noticeTask?.cancel()
         }
     }
 
-    // MARK: - Filter Section
+    // MARK: - Top-Right Filter Menu & Active Filter Bar
 
-    private var filterSection: some View {
-        Section {
-            EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
+    private var filterMenu: some View {
+        Menu {
+            Section("按类型筛选") {
                 ForEach(TrashFilter.allCases) { item in
                     let isSelected = filter == item
-                    let count = count(for: item)
+                    let itemCount = count(for: item)
                     Button {
                         Haptics.selection()
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
                             filter = item
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Text(item.rawValue)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                            Text(count.formatted())
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .opacity(isSelected ? 0.85 : 0.72)
-                        }
-                        .lineLimit(1)
-                        .foregroundStyle(isSelected ? onAccent : .primary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            isSelected ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                            in: Capsule()
+                        Label(
+                            "\(item.rawValue)（\(itemCount)）",
+                            systemImage: isSelected ? "checkmark" : item.systemImage
                         )
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("\(item.rawValue)，\(count) 项")
-                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityIdentifier("trash-filter-\(item.id)")
                 }
             }
-            .padding(.vertical, 4)
-        } header: {
-            Text("筛选")
-        } footer: {
-            Text("恢复后的内容将回到「未发表」或「已下架」状态，可继续编辑或重新上架；彻底删除后无法撤销。")
+
+            if filter != .all {
+                Section {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                            filter = .all
+                        }
+                    } label: {
+                        Label("显示全部内容", systemImage: "xmark.circle")
+                    }
+                }
+            }
+        } label: {
+            ToolbarActionIcon(
+                "筛选",
+                systemImage: filter == .all
+                    ? "line.3.horizontal.decrease"
+                    : "line.3.horizontal.decrease.circle.fill"
+            )
         }
+        .accessibilityLabel(filter == .all ? "筛选" : "已筛选：\(filter.rawValue)")
+        .accessibilityIdentifier("trash-filter-menu")
+    }
+
+    private var activeFilterBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                Haptics.selection()
+                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                    filter = .all
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: filter.systemImage)
+                        .font(.caption2.weight(.semibold))
+                    Text(filter.rawValue)
+                        .font(.caption.weight(.semibold))
+                    Text("\(count(for: filter))")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .opacity(0.76)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .opacity(0.82)
+                }
+                .foregroundStyle(onAccent)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(accent, in: Capsule())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("移除筛选：\(filter.rawValue)")
+            .accessibilityIdentifier("trash-clear-filter")
+
+            Spacer(minLength: 0)
+
+            Button("显示全部") {
+                Haptics.selection()
+                withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                    filter = .all
+                }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 2)
     }
 
     private func count(for item: TrashFilter) -> Int {
@@ -205,29 +303,29 @@ struct TrashScreen: View {
 
     private var emptyStateSection: some View {
         Section {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 ZStack {
                     Circle()
                         .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
-                        .frame(width: 68, height: 68)
+                        .frame(width: 52, height: 52)
                     Image(systemName: "trash.slash")
-                        .font(.system(size: 28, weight: .medium))
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityHidden(true)
 
                 Text("回收站是空的")
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
 
-                Text("在博客、照片墙或说说流中移到回收站的内容，会安全保留在这里，随时可以找回或清空。")
-                    .font(.subheadline)
+                Text("删除的文章、照片和说说会暂时保留在这里，随时可以恢复或彻底清空。")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 44)
+            .padding(.vertical, 36)
             .listRowBackground(Color.clear)
         }
     }
@@ -239,8 +337,18 @@ struct TrashScreen: View {
                 Text("当前分类下没有已删除内容")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("显示全部") {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        filter = .all
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(accent)
+                .buttonStyle(.borderless)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
         }
     }
 
@@ -250,6 +358,12 @@ struct TrashScreen: View {
         Section {
             ForEach(filteredBlogs) { blog in
                 blogRow(blog)
+                    .contextMenu {
+                        rowContextMenu(
+                            onRestore: { restore(blog: blog) },
+                            onPurge: { confirmPurge(.blog(blog)) }
+                        )
+                    }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         Button {
                             Haptics.selection()
@@ -262,14 +376,18 @@ struct TrashScreen: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Haptics.light()
-                            blogToPurge = blog
+                            confirmPurge(.blog(blog))
                         } label: {
                             Label("彻底删除", systemImage: "trash")
                         }
                     }
             }
         } header: {
-            Text("已删除文章（\(filteredBlogs.count)）")
+            Text("文章（\(filteredBlogs.count)）")
+        } footer: {
+            if lastVisibleSection == .blogs {
+                trashFooterNote
+            }
         }
     }
 
@@ -277,6 +395,12 @@ struct TrashScreen: View {
         Section {
             ForEach(filteredPhotos) { photo in
                 photoRow(photo)
+                    .contextMenu {
+                        rowContextMenu(
+                            onRestore: { restore(photo: photo) },
+                            onPurge: { confirmPurge(.photo(photo)) }
+                        )
+                    }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         Button {
                             Haptics.selection()
@@ -289,14 +413,18 @@ struct TrashScreen: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Haptics.light()
-                            photoToPurge = photo
+                            confirmPurge(.photo(photo))
                         } label: {
                             Label("彻底删除", systemImage: "trash")
                         }
                     }
             }
         } header: {
-            Text("已删除照片（\(filteredPhotos.count)）")
+            Text("照片（\(filteredPhotos.count)）")
+        } footer: {
+            if lastVisibleSection == .photos {
+                trashFooterNote
+            }
         }
     }
 
@@ -304,6 +432,12 @@ struct TrashScreen: View {
         Section {
             ForEach(filteredTalks) { talk in
                 talkRow(talk)
+                    .contextMenu {
+                        rowContextMenu(
+                            onRestore: { restore(talk: talk) },
+                            onPurge: { confirmPurge(.talk(talk)) }
+                        )
+                    }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         Button {
                             Haptics.selection()
@@ -316,197 +450,278 @@ struct TrashScreen: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Haptics.light()
-                            talkToPurge = talk
+                            confirmPurge(.talk(talk))
                         } label: {
                             Label("彻底删除", systemImage: "trash")
                         }
                     }
             }
         } header: {
-            Text("已删除说说（\(filteredTalks.count)）")
+            Text("说说（\(filteredTalks.count)）")
+        } footer: {
+            if lastVisibleSection == .talks {
+                trashFooterNote
+            }
         }
+    }
+
+    private var trashFooterNote: some View {
+        Text("恢复后的内容将回到「未发表」或「已下架」状态；右滑快速恢复，左滑可彻底删除。")
     }
 
     // MARK: - Rows
 
     private func blogRow(_ blog: BlogPost) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                if let category = blog.category, !category.isEmpty {
-                    MonochromeStatusPill(text: category, tone: .subtle)
-                }
-                if blog.date != .distantPast {
-                    Text(blog.date, format: .dateTime.year().month().day())
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-
-            Text(blog.title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-
-            if !blog.description.isEmpty {
-                Text(blog.description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        rowLayout {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(blog.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
-            }
 
-            rowActionBar(
+                if !blog.description.isEmpty {
+                    Text(blog.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if (blog.category?.isEmpty == false) || blog.date != .distantPast {
+                    HStack(spacing: 6) {
+                        if let category = blog.category, !category.isEmpty {
+                            Text(category)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                                    in: Capsule()
+                                )
+                        }
+                        if blog.date != .distantPast {
+                            Text(blog.date, format: .dateTime.year().month().day())
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            trailingActions(
                 onRestore: { restore(blog: blog) },
-                onPurge: { blogToPurge = blog }
+                onPurge: { confirmPurge(.blog(blog)) }
             )
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 
     private func photoRow(_ photo: WebsitePhoto) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Color.clear
-                .frame(width: 68, height: 68)
-                .overlay {
-                    GeometryReader { geo in
-                        if let local = library.localPreviewURL(for: photo.id) {
-                            LocalPhotoImage(url: local)
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
-                        } else {
-                            RemotePhotoImage(url: photo.preview, allowsRetry: false)
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
+        rowLayout {
+            HStack(alignment: .center, spacing: 12) {
+                Color.clear
+                    .frame(width: 52, height: 52)
+                    .overlay {
+                        GeometryReader { geo in
+                            if let local = library.localPreviewURL(for: photo.id) {
+                                LocalPhotoImage(url: local)
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                            } else {
+                                RemotePhotoImage(url: photo.preview, allowsRetry: false)
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                            }
                         }
                     }
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
+                                lineWidth: 0.6
+                            )
+                    }
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(photo.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text("\(photo.width) × \(photo.height)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
-                            lineWidth: 0.75
-                        )
-                }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(photo.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text("\(photo.width) × \(photo.height)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-
-                rowActionBar(
-                    onRestore: { restore(photo: photo) },
-                    onPurge: { photoToPurge = photo }
-                )
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            trailingActions(
+                onRestore: { restore(photo: photo) },
+                onPurge: { confirmPurge(.photo(photo)) }
+            )
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 
     private func talkRow(_ talk: TalkPost) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !talk.description.isEmpty {
-                Text(talk.description)
-                    .font(.body)
+        let summaryText = talk.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return rowLayout {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(summaryText.isEmpty ? "图片说说（\(talk.images.count) 张）" : summaryText)
+                    .font(.subheadline)
                     .foregroundStyle(.primary)
-                    .lineLimit(3)
-            }
+                    .lineLimit(2)
 
-            Text(talk.date, format: .dateTime.year().month().day())
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                Text(talk.date, format: .dateTime.year().month().day())
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
 
-            if !talk.images.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(talk.images.prefix(4).enumerated()), id: \.offset) { _, img in
-                        if let url = img.url {
-                            Color.clear
-                                .frame(width: 48, height: 48)
-                                .overlay {
-                                    if url.isFileURL {
-                                        LocalPhotoImage(url: url)
-                                            .scaledToFill()
-                                    } else {
-                                        AsyncImage(url: url) { image in
-                                            image.resizable().scaledToFill()
-                                        } placeholder: {
-                                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                if !talk.images.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(Array(talk.images.prefix(3).enumerated()), id: \.offset) { _, img in
+                            if let url = img.url {
+                                Color.clear
+                                    .frame(width: 36, height: 36)
+                                    .overlay {
+                                        if url.isFileURL {
+                                            LocalPhotoImage(url: url)
+                                                .scaledToFill()
+                                                .frame(width: 36, height: 36)
+                                                .clipped()
+                                        } else {
+                                            AsyncImage(url: url) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: {
+                                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                            }
+                                            .frame(width: 36, height: 36)
+                                            .clipped()
                                         }
                                     }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(
-                                            colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
-                                            lineWidth: 0.75
-                                        )
-                                }
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(
+                                                colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
+                                                lineWidth: 0.6
+                                            )
+                                    }
+                            }
+                        }
+                        if talk.images.count > 3 {
+                            Text("+\(talk.images.count - 3)")
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 2)
                         }
                     }
+                    .padding(.top, 1)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            rowActionBar(
+            trailingActions(
                 onRestore: { restore(talk: talk) },
-                onPurge: { talkToPurge = talk }
+                onPurge: { confirmPurge(.talk(talk)) }
             )
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 
-    private func rowActionBar(
+    private func trailingActions(
         onRestore: @escaping () -> Void,
         onPurge: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
                 Haptics.selection()
                 onRestore()
             } label: {
-                Label("恢复", systemImage: "arrow.uturn.backward")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(onAccent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(accent, in: Capsule())
+                Text("恢复")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055),
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10),
+                                lineWidth: 0.6
+                            )
+                    }
                     .contentShape(Capsule())
             }
             .buttonStyle(.borderless)
+            .fixedSize()
             .accessibilityLabel("恢复")
 
             Button(role: .destructive) {
                 Haptics.light()
                 onPurge()
             } label: {
-                Label("彻底删除", systemImage: "trash")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(destructiveColor)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        Color.red.opacity(colorScheme == .dark ? 0.16 : 0.09),
-                        in: Capsule()
-                    )
-                    .contentShape(Capsule())
+                Image(systemName: "trash")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(destructiveColor.opacity(colorScheme == .dark ? 0.85 : 0.78))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("彻底删除")
-
-            Spacer(minLength: 0)
         }
-        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(
+        onRestore: @escaping () -> Void,
+        onPurge: @escaping () -> Void
+    ) -> some View {
+        Button {
+            Haptics.selection()
+            onRestore()
+        } label: {
+            Label("恢复", systemImage: "arrow.uturn.backward")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            Haptics.light()
+            onPurge()
+        } label: {
+            Label("彻底删除", systemImage: "trash")
+        }
     }
 
     // MARK: - Actions
+
+    private func confirmPurge(_ target: PurgeConfirmation) {
+        purgeTarget = target
+        isPurgeAlertPresented = true
+    }
+
+    private func performPurge(_ target: PurgeConfirmation) {
+        switch target {
+        case .all:
+            purgeAll()
+        case .blog(let blog):
+            purge(blog: blog)
+        case .photo(let photo):
+            purge(photo: photo)
+        case .talk(let talk):
+            purge(talk: talk)
+        }
+    }
 
     private func restore(blog: BlogPost) {
         do {
@@ -572,8 +787,9 @@ struct TrashScreen: View {
     }
 
     private func showNotice(_ text: String) {
+        noticeTask?.cancel()
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { notice = text }
-        Task {
+        noticeTask = Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {

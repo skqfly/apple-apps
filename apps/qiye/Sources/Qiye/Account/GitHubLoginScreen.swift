@@ -47,14 +47,6 @@ struct GitHubLoginScreen: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .confirmationDialog("退出 GitHub 登录？", isPresented: $confirmsLogout, titleVisibility: .visible) {
-                        Button("退出登录", role: .destructive) {
-                            Haptics.medium()
-                            store.logout()
-                        }
-                    } message: {
-                        Text("会删除这台设备钥匙串里的登录凭据。")
-                    }
                 }
             } else {
                 Section {
@@ -161,6 +153,15 @@ struct GitHubLoginScreen: View {
         .scrollContentBackground(.hidden)
         .appPageBackground()
         .appNavigationTitle("GitHub 账户")
+        .alert("退出 GitHub 登录？", isPresented: $confirmsLogout) {
+            Button("取消", role: .cancel) { }
+            Button("退出登录", role: .destructive) {
+                Haptics.medium()
+                store.logout()
+            }
+        } message: {
+            Text("退出后会清除本机钥匙串中的登录凭据，未推送的本地草稿仍会保留。")
+        }
         .onDisappear {
             token = ""
             loginTask?.cancel()

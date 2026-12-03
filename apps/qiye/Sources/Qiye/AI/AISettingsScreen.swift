@@ -229,13 +229,16 @@ struct AISettingsScreen: View {
                 }
             }
         }
-        .confirmationDialog("清除本地 AI 密钥？", isPresented: $confirmsClearKey, titleVisibility: .visible) {
+        .alert("清除本地 AI 密钥？", isPresented: $confirmsClearKey) {
+            Button("取消", role: .cancel) { }
             Button("清除密钥", role: .destructive) {
+                Haptics.medium()
                 store.clearAPIKey()
                 apiKey = ""
                 feedback = (true, "已从本机钥匙串清除 API 密钥。")
             }
-            Button("取消", role: .cancel) { }
+        } message: {
+            Text("将从本机钥匙串移除已保存的 API 密钥，接口地址与模型名称会保留。")
         }
     }
 

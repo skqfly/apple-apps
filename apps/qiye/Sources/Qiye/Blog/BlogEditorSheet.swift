@@ -1116,17 +1116,17 @@ struct BlogEditorSheet: View {
                     }
                 }
                 .interactiveDismissDisabled(isDirty || busy)
-                .confirmationDialog("放弃未保存的文章修改？", isPresented: $showsDiscardConfirm, titleVisibility: .visible) {
+                .alert("未保存的文章修改", isPresented: $showsDiscardConfirm) {
                     Button("保留本地恢复草稿并退出") {
                         persistRecoveryNow()
                         dismiss()
                     }
-                    Button("放弃并清除草稿", role: .destructive) {
+                    Button("放弃修改", role: .destructive) {
                         cleanupAndDismiss()
                     }
                     Button("继续编辑", role: .cancel) { }
                 } message: {
-                    Text("你可以保留恢复草稿以便下次继续，或直接放弃本次修改。")
+                    Text("可保留本地恢复草稿以便下次继续编辑，或直接放弃本次修改。")
                 }
                 .alert("发现未保存的本地草稿", isPresented: Binding(get: { recoveryCandidate != nil }, set: { if !$0 { recoveryCandidate = nil } })) {
                     Button("放弃草稿", role: .destructive) {
@@ -2127,24 +2127,26 @@ private struct BlogArticleInfoSheet: View {
                     MediaViewer(items: [MediaViewerItem(id: "info-cover", url: url)])
                 }
             }
-            .confirmationDialog(
-                "套用「\(pendingTemplate?.name ?? "")」模板",
+            .alert(
+                "套用「\(pendingTemplate?.name ?? "")」模板？",
                 isPresented: Binding(get: { pendingTemplate != nil }, set: { if !$0 { pendingTemplate = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let template = pendingTemplate {
-                    Button("追加到当前正文末尾") {
-                        onApplyTemplate(template, false)
-                        pendingTemplate = nil
-                        dismiss()
-                    }
-                    Button("替换当前正文", role: .destructive) {
-                        onApplyTemplate(template, true)
-                        pendingTemplate = nil
-                        dismiss()
-                    }
+                presenting: pendingTemplate
+            ) { template in
+                Button("追加到正文末尾") {
+                    onApplyTemplate(template, false)
+                    pendingTemplate = nil
+                    dismiss()
                 }
-                Button("取消", role: .cancel) { pendingTemplate = nil }
+                Button("替换当前正文", role: .destructive) {
+                    onApplyTemplate(template, true)
+                    pendingTemplate = nil
+                    dismiss()
+                }
+                Button("取消", role: .cancel) {
+                    pendingTemplate = nil
+                }
+            } message: { _ in
+                Text("当前文章已有正文内容，可选择追加到末尾或替换当前正文。")
             }
             .alert("新建分类", isPresented: $showingNewCategoryAlert) {
                 TextField("输入分类名称，如 随笔 / Swift", text: $newCategoryDraft)

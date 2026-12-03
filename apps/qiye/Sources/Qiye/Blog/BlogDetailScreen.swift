@@ -435,7 +435,7 @@ struct BlogDetailScreen: View {
                 }
             }
         }
-        .confirmationDialog("移到回收站？", isPresented: $confirmsTrash, titleVisibility: .visible) {
+        .alert("移到回收站？", isPresented: $confirmsTrash) {
             Button("移到回收站", role: .destructive) {
                 if let library {
                     try? library.setBlogState(active, to: .deleted)

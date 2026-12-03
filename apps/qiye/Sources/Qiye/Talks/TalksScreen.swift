@@ -168,12 +168,21 @@ struct TalksScreen: View {
                 enabled: !reduceMotion
             )
         }
-        .confirmationDialog("移到回收站？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        .alert(
+            "移到回收站？",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            presenting: deleting
+        ) { post in
             Button("移到回收站", role: .destructive) {
-                if let post = deleting { change(post, to: .deleted) }
+                change(post, to: .deleted)
                 deleting = nil
             }
-        } message: { Text("可以在个人中心的回收站恢复说说。") }
+            Button("取消", role: .cancel) {
+                deleting = nil
+            }
+        } message: { _ in
+            Text("可以在个人中心的回收站恢复说说。")
+        }
         .task {
             library.syncTalks(store.posts, authoritative: store.hasRemoteSnapshot)
             await store.loadIfNeeded()

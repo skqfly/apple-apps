@@ -245,19 +245,19 @@ struct BlogScreen: View {
         } message: {
             Text("新分类会保存到本地，可在文章编辑与筛选菜单中直接使用。")
         }
-        .confirmationDialog(
+        .alert(
             "移到回收站？",
             isPresented: Binding(get: { deletingPost != nil }, set: { if !$0 { deletingPost = nil } }),
-            titleVisibility: .visible
-        ) {
+            presenting: deletingPost
+        ) { target in
             Button("移到回收站", role: .destructive) {
-                if let target = deletingPost {
-                    changeState(target, to: .deleted)
-                }
+                changeState(target, to: .deleted)
                 deletingPost = nil
             }
-            Button("取消", role: .cancel) { deletingPost = nil }
-        } message: {
+            Button("取消", role: .cancel) {
+                deletingPost = nil
+            }
+        } message: { _ in
             Text("文章将移入个人中心的回收站；若已发表，推送后将从线上网站移除。")
         }
         .refreshable {

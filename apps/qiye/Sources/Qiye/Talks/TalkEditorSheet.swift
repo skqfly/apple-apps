@@ -179,8 +179,11 @@ struct TalkEditorSheet: View {
                 }
             }
             .interactiveDismissDisabled(dirty || busy)
-            .confirmationDialog("放弃未保存的修改？", isPresented: $discard, titleVisibility: .visible) {
+            .alert("放弃未保存的修改？", isPresented: $discard) {
                 Button("放弃修改", role: .destructive) { dismiss() }
+                Button("继续编辑", role: .cancel) { }
+            } message: {
+                Text("当前编辑的内容与照片尚未保存，退出后将不会保留。")
             }
             .alert("AI 自定义指令", isPresented: $showsCustomAI) {
                 TextField("例如：改成轻松幽默的一句话", text: $customAIInstruction)

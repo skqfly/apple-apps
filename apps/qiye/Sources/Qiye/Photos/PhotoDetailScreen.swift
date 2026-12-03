@@ -17,8 +17,6 @@ struct PhotoDetailScreen: View {
     @State private var currentIndex: Int?
     @State private var deleteTarget: WebsitePhoto?
     @State private var purgeTarget: WebsitePhoto?
-    @State private var confirmsDelete = false
-    @State private var confirmsPurge = false
     @State private var showsInfo = false
     @State private var deferredInfoAction: DeferredInfoAction?
     @State private var isWorking = false
@@ -124,16 +122,32 @@ struct PhotoDetailScreen: View {
             .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.46)))
             .photoDrawerBackground()
         }
-        .confirmationDialog("移到回收站？", isPresented: $confirmsDelete, titleVisibility: .visible) {
-            Button("移到回收站", role: .destructive) { moveToTrash() }
-            Button("取消", role: .cancel) { deleteTarget = nil }
-        } message: {
+        .alert(
+            "移到回收站？",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            presenting: deleteTarget
+        ) { photo in
+            Button("移到回收站", role: .destructive) {
+                moveToTrash(photo)
+            }
+            Button("取消", role: .cancel) {
+                deleteTarget = nil
+            }
+        } message: { _ in
             Text("照片将存放在个人中心的回收站，可随时找回或彻底清除。网站变更会在“发布与同步”中推送后生效。")
         }
-        .confirmationDialog("彻底删除这张照片？", isPresented: $confirmsPurge, titleVisibility: .visible) {
-            Button("彻底删除", role: .destructive) { purge() }
-            Button("取消", role: .cancel) { purgeTarget = nil }
-        } message: {
+        .alert(
+            "彻底删除这张照片？",
+            isPresented: Binding(get: { purgeTarget != nil }, set: { if !$0 { purgeTarget = nil } }),
+            presenting: purgeTarget
+        ) { photo in
+            Button("彻底删除", role: .destructive) {
+                purge(photo)
+            }
+            Button("取消", role: .cancel) {
+                purgeTarget = nil
+            }
+        } message: { _ in
             Text("此操作无法撤销，照片将从内容库永久移除。")
         }
         .alert("操作状态", isPresented: $showsMessage) {
@@ -190,12 +204,10 @@ struct PhotoDetailScreen: View {
                     if state == .deleted {
                         Button("彻底删除", systemImage: "trash.slash", role: .destructive) {
                             purgeTarget = photo
-                            confirmsPurge = true
                         }
                     } else {
                         Button("移到回收站", systemImage: "trash", role: .destructive) {
                             deleteTarget = photo
-                            confirmsDelete = true
                         }
                         .disabled(state == .published && !canPublish)
                     }
@@ -248,10 +260,8 @@ struct PhotoDetailScreen: View {
             restore(photo)
         case .confirmDelete(let photo):
             deleteTarget = photo
-            confirmsDelete = true
         case .confirmPurge(let photo):
             purgeTarget = photo
-            confirmsPurge = true
         case .importDraft(let draft):
             Task { await importDraft(draft) }
         }
@@ -269,9 +279,8 @@ struct PhotoDetailScreen: View {
         } catch { report(error.localizedDescription) }
     }
 
-    private func moveToTrash() {
-        guard let photo = deleteTarget else { return }
-        defer { deleteTarget = nil }
+    private func moveToTrash(_ photo: WebsitePhoto) {
+        deleteTarget = nil
         do {
             try library.setPhotoState(photo, to: .deleted)
             dismissesAfterMessage = true
@@ -286,9 +295,8 @@ struct PhotoDetailScreen: View {
         } catch { report(error.localizedDescription) }
     }
 
-    private func purge() {
-        guard let photo = purgeTarget else { return }
-        defer { purgeTarget = nil }
+    private func purge(_ photo: WebsitePhoto) {
+        purgeTarget = nil
         do {
             try library.purgePhoto(photo)
             dismissesAfterMessage = true

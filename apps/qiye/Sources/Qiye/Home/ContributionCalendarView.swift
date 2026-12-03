@@ -8,12 +8,13 @@ struct ContributionCalendarView: View {
     @State private var visibleWeekID: String?
     @State private var selectedYear: Int?
     @ScaledMetric(relativeTo: .caption) private var scaledTileSize: CGFloat = 12
-    @ScaledMetric(relativeTo: .caption2) private var monthLabelHeight: CGFloat = 16
-    @ScaledMetric(relativeTo: .caption2) private var monthLabelWidth: CGFloat = 32
+    @ScaledMetric(relativeTo: .caption2) private var monthLabelHeight: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption2) private var monthLabelWidth: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     private let gap: CGFloat = 3.2
+    private let tileCornerRadius: CGFloat = 2.8
 
     private var tileSize: CGFloat {
         dynamicTypeSize.isAccessibilitySize ? max(44, scaledTileSize) : scaledTileSize
@@ -30,17 +31,20 @@ struct ContributionCalendarView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 if compact {
                     compactHeader
                 } else {
-                    header
-                    summary
+                    fullHeader
                 }
-                calendarGrid.environment(\.layoutDirection, .leftToRight)
+
+                calendarGrid
+                    .environment(\.layoutDirection, .leftToRight)
+
+                legendFooter
             }
-            .padding(15)
+            .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .collectionSurface(radius: 20)
 
@@ -50,102 +54,193 @@ struct ContributionCalendarView: View {
         }
     }
 
+    // MARK: - Swiss Editorial Headers
+
     private var compactHeader: some View {
         let totals = calendar.weekTotals
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 12))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
 
         return layout {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("GitHub 连续活跃")
-                        .font(.caption)
+                    Text("GitHub 活跃")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     if isLoading {
                         ProgressView().controlSize(.mini)
                             .accessibilityLabel("正在更新贡献活动")
                     }
                 }
-                Text("\(calendar.currentStreak) 天")
-                    .font(.title2.bold())
-                    .monospacedDigit()
+
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if let total = calendar.total {
+                        Text(total.formatted())
+                            .font(.title.bold().monospacedDigit())
+                            .tracking(-0.5)
+                            .foregroundStyle(.primary)
+                        Text("次贡献")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(calendar.currentStreak)")
+                            .font(.title.bold().monospacedDigit())
+                            .tracking(-0.5)
+                            .foregroundStyle(.primary)
+                        Text("天连续")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                compactSubMetrics(weekCurrent: totals.current)
             }
             .accessibilityElement(children: .combine)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
-                yearMenuButton
-                HStack(spacing: 6) {
-                    if let total = calendar.total {
-                        Text("近一年 \(total.formatted()) 次")
-                            .foregroundStyle(.secondary)
-                    }
-                    if let current = totals.current {
-                        Text("本周 +\(current.formatted())")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                    }
-                }
-                .font(.caption2.monospacedDigit())
-            }
+            yearMenuButton
         }
     }
 
-    private var summary: some View {
+    @ViewBuilder
+    private func compactSubMetrics(weekCurrent: Int?) -> some View {
+        HStack(spacing: 6) {
+            if let current = weekCurrent {
+                Text("本周 +\(current.formatted())")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                Text("·")
+                    .foregroundStyle(.tertiary)
+            }
+            if calendar.total != nil {
+                Text("连续 \(calendar.currentStreak) 天")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("近一年")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption.monospacedDigit())
+        .lineLimit(1)
+    }
+
+    private var fullHeader: some View {
         let totals = calendar.weekTotals
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
 
-        return layout {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("当前连续")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("\(calendar.currentStreak) 天")
-                    .font(.largeTitle.bold())
-                    .monospacedDigit()
-                if let total = calendar.total {
-                    Text("过去一年贡献 \(total.formatted()) 次")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("贡献活动")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
 
-            VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
-                Text("本周贡献")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let current = totals.current {
-                    Text(current.formatted())
-                        .font(.title2.bold())
-                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                        .monospacedDigit()
-                    if let previous = totals.previous {
-                        let difference = current - previous
-                        Text("较上周同期 \(difference > 0 ? "+" : "")\(difference.formatted())")
-                            .font(.caption2)
+                if isLoading {
+                    ProgressView().controlSize(.mini)
+                        .accessibilityLabel("正在更新贡献活动")
+                }
+
+                Spacer(minLength: 8)
+
+                yearMenuButton
+            }
+
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let total = calendar.total {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text(total.formatted())
+                                .font(.largeTitle.bold().monospacedDigit())
+                                .tracking(-0.7)
+                                .foregroundStyle(.primary)
+                            Text("次贡献")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("近一年 · 当前连续 \(calendar.currentStreak) 天")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text("\(calendar.currentStreak)")
+                                .font(.largeTitle.bold().monospacedDigit())
+                                .tracking(-0.7)
+                                .foregroundStyle(.primary)
+                            Text("天连续")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("当前连续活跃")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                } else {
-                    Text("暂无次数")
+                }
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+                    Text("本周贡献")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if let current = totals.current {
+                        Text(current.formatted())
+                            .font(.title3.bold().monospacedDigit())
+                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                        if let previous = totals.previous {
+                            let difference = current - previous
+                            Text("较上周 \(difference > 0 ? "+" : "")\(difference.formatted())")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("—")
+                            .font(.title3.bold())
+                            .foregroundStyle(.tertiary)
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         }
     }
+
+    private var legendFooter: some View {
+        HStack(spacing: 8) {
+            Text("近一年 · 点击方块查看详情")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 3.5) {
+                Text("少")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                ForEach(0..<5, id: \.self) { level in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(tileFill(level))
+                        .frame(width: 8.5, height: 8.5)
+                }
+                Text("多")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+            }
+            .accessibilityHidden(true)
+        }
+        .padding(.top, 2)
+    }
+
+    // MARK: - Recent 7 Days (Full Studio Mode)
 
     private var recentActivity: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             Text("最近 7 天")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -155,16 +250,18 @@ struct ContributionCalendarView: View {
                     let isAccessibilitySize = dynamicTypeSize.isAccessibilitySize
                     let dayLayout = isAccessibilitySize
                         ? AnyLayout(HStackLayout(spacing: 8))
-                        : AnyLayout(VStackLayout(spacing: 4))
+                        : AnyLayout(VStackLayout(spacing: 5))
 
                     dayLayout {
                         Text(day.count.map { $0.formatted() } ?? "—")
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(day.hasActivity ? Color.adaptiveOnAccent(colorScheme) : Color.primary)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(day.hasActivity ? Color.adaptiveOnAccent(colorScheme) : Color.secondary)
                             .padding(.horizontal, 4)
-                            .frame(minWidth: 30, minHeight: 30)
-                            .background(day.hasActivity ? Color.adaptiveAccent(colorScheme) : tileFill(0), in: Capsule())
+                            .frame(minWidth: 32, minHeight: 32)
+                            .background(
+                                day.hasActivity ? Color.adaptiveAccent(colorScheme) : tileFill(0),
+                                in: Capsule()
+                            )
                         Text(Self.weekdayFormatter.string(from: day.date))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -175,32 +272,13 @@ struct ContributionCalendarView: View {
                 }
             }
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .collectionSurface(radius: 18)
+        .collectionSurface(radius: 20)
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("贡献活动")
-                    .font(.headline)
-                    .foregroundStyle(Color.primary)
-                    .accessibilityAddTraits(.isHeader)
-
-                if isLoading {
-                    ProgressView().controlSize(.small)
-                        .padding(.leading, 4)
-                        .accessibilityLabel("正在更新贡献活动")
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            yearMenuButton
-        }
-    }
+    // MARK: - Monochrome Year Capsule
 
     private var yearMenuButton: some View {
         Menu {
@@ -233,14 +311,25 @@ struct ContributionCalendarView: View {
                 Text(verbatim: "\(displayedYear)")
                     .font(.caption.weight(.semibold).monospacedDigit())
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
             }
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06), in: Capsule())
-            .frame(minHeight: compact ? 28 : 36)
+            .padding(.vertical, 5.5)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
+            .frame(minHeight: compact ? 28 : 34)
             .contentShape(Rectangle())
         }
         .menuOrder(.fixed)
@@ -256,7 +345,7 @@ struct ContributionCalendarView: View {
             let weekCount = min(calendar.weeks.count, max(1, Int((availableWidth + gap) / (tileSize + gap))))
             let gridWidth = CGFloat(weekCount) * (tileSize + gap) - gap
 
-            VStack(alignment: .leading, spacing: gap) {
+            VStack(alignment: .leading, spacing: gap + 1.5) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: gap) {
                         ForEach(calendar.weeks) { week in
@@ -279,7 +368,7 @@ struct ContributionCalendarView: View {
             }
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .frame(height: monthLabelHeight + 7 * tileSize + 7 * gap)
+        .frame(height: monthLabelHeight + 7 * tileSize + 7 * gap + 1.5)
     }
 
     private func showRecentWeeks(_ count: Int) {
@@ -332,7 +421,7 @@ struct ContributionCalendarView: View {
         return ZStack(alignment: .topLeading) {
             ForEach(visibleLabels, id: \.index) { label in
                 Text(label.text)
-                    .font(.caption2)
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
                     .frame(width: monthLabelWidth, height: monthLabelHeight, alignment: .leading)
                     .offset(x: label.x)
@@ -350,11 +439,11 @@ struct ContributionCalendarView: View {
                         Haptics.selection()
                         selectedDayID = day.id
                     } label: {
-                        RoundedRectangle(cornerRadius: 3.2, style: .continuous)
+                        RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                             .fill(tileFill(day.level))
                             .overlay {
                                 if selectedDayID == day.id {
-                                    RoundedRectangle(cornerRadius: 3.2, style: .continuous)
+                                    RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                                         .strokeBorder(Color.primary, lineWidth: 1.5)
                                 }
                             }
@@ -386,15 +475,7 @@ struct ContributionCalendarView: View {
     }
 
     private func tileFill(_ level: Int) -> Color {
-        let clampedLevel = min(max(level, 0), 4)
-        guard clampedLevel > 0 else {
-            return Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.055)
-        }
-        let base = Color.adaptiveAccent(colorScheme)
-        let ramp: [Double] = colorScheme == .dark
-            ? [0.20, 0.42, 0.68, 0.95]
-            : [0.18, 0.40, 0.68, 0.94]
-        return base.opacity(ramp[clampedLevel - 1])
+        DashboardStyle.heatmapTile(level, scheme: colorScheme)
     }
 
     private static let dateFormatter: DateFormatter = {

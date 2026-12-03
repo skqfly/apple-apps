@@ -11,8 +11,10 @@ struct HomeScreen: View {
     @State private var showsPendingDetails = false
     @State private var showsWebsiteDetails = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     @Environment(\.colorScheme) private var colorScheme
+
+    private var accent: Color { Color.adaptiveAccent(colorScheme) }
+    private var onAccent: Color { Color.adaptiveOnAccent(colorScheme) }
 
     private var canClickPush: Bool {
         !pending.isCommitting && !pending.changes.isEmpty && canPush
@@ -21,7 +23,13 @@ struct HomeScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                statusSummaryBar
+                siteAndSyncCard
+
+                if let progress = pending.publishProgress, pending.isCommitting {
+                    PublishProgressBanner(progress: progress)
+                } else if !pending.changes.isEmpty {
+                    pendingActionCard
+                }
 
                 contributionsCard
 
@@ -31,7 +39,9 @@ struct HomeScreen: View {
             }
             .padding(.horizontal, AppPageLayout.horizontalInset)
             .padding(.top, AppPageLayout.topInset)
-            .padding(.bottom, 96)
+            .padding(.bottom, 44)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
         .appPageBackground()
         .appNavigationTitle("发布工作台")
@@ -51,6 +61,8 @@ struct HomeScreen: View {
         } message: { Text(pushMessage ?? "") }
     }
 
+    // MARK: - Toolbar
+
     private var headerActions: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
@@ -63,56 +75,79 @@ struct HomeScreen: View {
                 Haptics.light()
                 showsPendingDetails = true
             } label: {
-                ToolbarActionIcon("待推送改动，\(pending.changes.count) 项",
-                                  systemImage: pending.changes.isEmpty ? "tray" : "tray.and.arrow.up")
+                ToolbarActionIcon(
+                    "待推送改动，\(pending.changes.count) 项",
+                    systemImage: pending.changes.isEmpty ? "tray" : "tray.and.arrow.up.fill"
+                )
             }
         }
     }
 
-    private var statusSummaryBar: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Link(destination: DashboardService.websiteURL) {
-                HStack(spacing: 12) {
-                    Image(systemName: "globe")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Color.appAccent)
-                        .frame(width: 36, height: 36)
-                        .background(Color.appAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                        .accessibilityHidden(true)
+    // MARK: - Site & Sync Summary Card
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("栖野")
-                            .font(.headline)
-                            .foregroundStyle(Color.primary)
-                        Text(DashboardService.websiteURL.host ?? "mmddskq.top")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+    private var siteAndSyncCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Button {
+                    Haptics.light()
+                    showsWebsiteDetails = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 38, height: 38)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            )
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("栖野")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text(DashboardService.websiteURL.host ?? "mmddskq.top")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看栖野站点详情，mmddskq.top")
+
+                Link(destination: DashboardService.websiteURL) {
                     Image(systemName: "arrow.up.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                            in: Circle()
+                        )
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .buttonStyle(CollectionPressStyle())
+                .accessibilityLabel("在浏览器访问 mmddskq.top")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("访问栖野网站，mmddskq.top")
 
-            Divider()
+            Rectangle()
+                .fill(DashboardStyle.outline(colorScheme))
+                .frame(height: 0.5)
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { statusDetails }
+                HStack(spacing: 10) { statusDetails }
                     .fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 6) { statusDetails }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .collectionSurface(radius: 16)
+        .collectionSurface(radius: 20)
     }
 
     @ViewBuilder
@@ -121,39 +156,115 @@ struct HomeScreen: View {
             HStack(spacing: 6) {
                 Circle()
                     .fill(websiteStatusColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6.5, height: 6.5)
                     .accessibilityHidden(true)
                 Text(health.isReachable ? "站点在线" : "站点异常")
+                    .foregroundStyle(.primary)
                 Text("\(Int(health.duration * 1_000)) ms")
                     .monospacedDigit()
             }
         } else {
-            Text(store.website.isLoading ? "正在检测站点" : "暂无站点状态")
-        }
-
-        if !pending.changes.isEmpty {
-            Text("待推送 \(pending.changes.count) 项")
-                .foregroundStyle(activityAccent)
+            Text(store.website.isLoading ? "正在检测站点…" : "暂无站点状态")
         }
 
         if let pages = store.pages.value {
-            Text(pages.statusLabel)
+            Text("Pages · \(pages.statusLabel)")
+                .font(.caption2.weight(.medium))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Color.primary.opacity(0.06), in: Capsule())
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                    in: Capsule()
+                )
         }
-    }
 
-    private var activityAccent: Color {
-        colorScheme == .dark ? Color(red: 0.66, green: 0.72, blue: 0.98)
-            : Color(red: 0.24, green: 0.32, blue: 0.65)
+        if pending.changes.isEmpty {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text("已同步")
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+        } else {
+            Text("待推送 \(pending.changes.count) 项")
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(onAccent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(accent, in: Capsule())
+        }
     }
 
     private var websiteStatusColor: Color {
         if let health = store.website.value {
-            return health.isReachable ? Color(red: 0.16, green: 0.65, blue: 0.45) : Color.orange
+            return health.isReachable ? DashboardStyle.liveOnlineDot(colorScheme) : Color.orange
         }
         return Color.secondary
+    }
+
+    // MARK: - Inline Pending Push Card
+
+    private var pendingActionCard: some View {
+        HStack(spacing: 12) {
+            Button {
+                Haptics.light()
+                showsPendingDetails = true
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(pending.changes.count) 项本地更改待推送")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("轻点查看变更列表或撤销单条修改")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if canPush {
+                Button {
+                    Haptics.medium()
+                    Task { await push() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("一键推送")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(onAccent)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(accent, in: Capsule())
+                }
+                .buttonStyle(CollectionPressStyle())
+                .disabled(!canClickPush)
+            } else {
+                Button {
+                    Haptics.light()
+                    showsPendingDetails = true
+                } label: {
+                    Text("查看明细")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(CollectionPressStyle())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .collectionSurface(radius: 20)
     }
 
     // MARK: - Contributions Card
@@ -171,8 +282,9 @@ struct HomeScreen: View {
                     DashboardErrorNote(message: error)
                 }
                 Link("在 GitHub 查看 skqfly", destination: DashboardService.profileURL)
-                    .font(.caption)
-                    .frame(minHeight: 44, alignment: .leading)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(accent)
+                    .frame(minHeight: 40, alignment: .leading)
             }
         }
     }
@@ -180,20 +292,26 @@ struct HomeScreen: View {
     // MARK: - Actions Card
 
     private var workflowsCard: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("网站部署")
-                    .font(.headline)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 if store.workflows.isLoading {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.mini)
                         .accessibilityLabel("正在更新网站部署")
                 }
                 Spacer(minLength: 0)
                 Link(destination: DashboardService.actionsURL) {
-                    Label("全部运行", systemImage: "arrow.up.right")
+                    HStack(spacing: 3) {
+                        Text("全部运行")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
                 }
-                .contentActionStyle(.borderless)
             }
             .padding(.horizontal, 4)
 
@@ -202,31 +320,33 @@ struct HomeScreen: View {
                     Label("登录 GitHub，查看工作流实时状态。", systemImage: "person.crop.circle")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(14)
+                        .padding(16)
                 }
                 if let runs = store.workflows.value {
                     if runs.isEmpty {
                         Label("暂无工作流运行记录", systemImage: "tray")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .padding(14)
+                            .padding(16)
                     } else {
                         ForEach(runs) { run in
-                            if run.id != runs.first?.id { Divider().padding(.horizontal, 14) }
+                            if run.id != runs.first?.id {
+                                Divider().padding(.horizontal, 16)
+                            }
                             DashboardWorkflowRow(run: run)
                         }
                     }
                 } else if store.workflows.isLoading {
                     loading("正在读取最近的运行记录…")
-                        .padding(14)
+                        .padding(16)
                 }
                 if let error = store.workflows.error {
                     DashboardErrorNote(message: error, showsPrevious: store.workflows.value != nil)
-                        .padding(14)
+                        .padding(16)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .collectionSurface(radius: 16)
+            .collectionSurface(radius: 20)
         }
     }
 
@@ -255,6 +375,7 @@ struct HomeScreen: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
     }
 
     // MARK: - Pending Details Sheet
@@ -290,7 +411,8 @@ struct HomeScreen: View {
                     if let error = pending.error { DashboardErrorNote(message: error) }
                     if !canPush {
                         Text("在个人中心登录 GitHub 后即可推送。")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -325,7 +447,7 @@ struct HomeScreen: View {
                     .frame(minHeight: 44)
             } else {
                 Image(systemName: changeSymbol(change))
-                    .foregroundStyle(Color.appAccent)
+                    .foregroundStyle(changeTint(change))
                     .frame(minHeight: 44)
                     .accessibilityHidden(true)
             }
@@ -346,7 +468,6 @@ struct HomeScreen: View {
         }
     }
 
-    // High-contrast, clear Push Button
     private var pushButton: some View {
         Button {
             Haptics.medium()
@@ -378,13 +499,15 @@ struct HomeScreen: View {
                         HStack {
                             Label("mmddskq.top", systemImage: "globe")
                             Spacer()
-                            Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     if let health = store.website.value {
                         LabeledContent("状态", value: health.isReachable ? "正常可访问" : "响应异常")
                         LabeledContent("HTTP 响应码", value: "\(health.statusCode)")
-                        LabeledContent("响应耗时", value: "\(Int(health.duration * 1000)) ms")
+                        LabeledContent("响应耗时", value: "\(Int(health.duration * 1_000)) ms")
                         LabeledContent("上次检测", value: health.checkedAt.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
@@ -454,12 +577,23 @@ struct HomeScreen: View {
         }
     }
 
+    private func changeTint(_ change: PendingChange) -> Color {
+        switch change.kind {
+        case .deletePhoto, .deleteTalk, .deleteBlog:
+            return colorScheme == .dark ? Color.actionDestructiveOnDark : Color.actionDestructive
+        default:
+            return accent
+        }
+    }
+
     private func push() async {
         do {
             let sha = try await pending.commitAll(repository: repository)
+            Haptics.success()
             pushMessage = "已推送到 GitHub（提交 \(String(sha.prefix(7)))）。网站部署完成后即可见。"
             await store.refresh()
         } catch {
+            Haptics.error()
             pushMessage = error.localizedDescription
         }
         if showsPendingDetails {

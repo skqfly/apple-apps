@@ -94,8 +94,8 @@ final class TimelineFlowTests: XCTestCase {
 
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         triggerRowAction(swipeTitle: "删除", contextTitle: "移到回收站", on: row, fallbackAnchor: badge)
-        let confirmTrash = app.sheets.buttons["移到回收站"].firstMatch
-        if confirmTrash.waitForExistence(timeout: 3) {
+        let confirmTrash = app.alerts.buttons["移到回收站"].firstMatch
+        if confirmTrash.waitForExistence(timeout: 5) {
             confirmTrash.tap()
         } else {
             let fallbackTrash = app.buttons["移到回收站"].firstMatch

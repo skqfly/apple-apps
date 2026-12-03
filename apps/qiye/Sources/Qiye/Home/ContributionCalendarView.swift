@@ -4,6 +4,7 @@ struct ContributionCalendarView: View {
     let calendar: DashboardContributions
     var isLoading = false
     var compact = false
+    var embeddedInForm = false
     @State private var selectedDayID: String?
     @State private var visibleWeekID: String?
     @State private var selectedYear: Int?
@@ -31,25 +32,37 @@ struct ContributionCalendarView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 14) {
-                if compact {
-                    compactHeader
-                } else {
-                    fullHeader
-                }
+        if embeddedInForm {
+            VStack(alignment: .leading, spacing: 16) {
+                studioHeader
 
                 calendarGrid
                     .environment(\.layoutDirection, .leftToRight)
 
                 legendFooter
             }
-            .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .collectionSurface(radius: 20)
+        } else {
+            VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if compact {
+                        compactHeader
+                    } else {
+                        fullHeader
+                    }
 
-            if !compact {
-                recentActivity
+                    calendarGrid
+                        .environment(\.layoutDirection, .leftToRight)
+
+                    legendFooter
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .collectionSurface(radius: 20)
+
+                if !compact {
+                    recentActivity
+                }
             }
         }
     }
@@ -125,13 +138,24 @@ struct ContributionCalendarView: View {
         .lineLimit(1)
     }
 
-    private var fullHeader: some View {
-        let totals = calendar.weekTotals
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+    private var studioHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("skqfly · 近一年")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
 
-        return VStack(alignment: .leading, spacing: 12) {
+                Spacer(minLength: 8)
+
+                yearMenuButton
+            }
+
+            metricsRow
+        }
+    }
+
+    private var fullHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 Text("贡献活动")
                     .font(.subheadline.weight(.semibold))
@@ -148,67 +172,76 @@ struct ContributionCalendarView: View {
                 yearMenuButton
             }
 
-            layout {
-                VStack(alignment: .leading, spacing: 3) {
-                    if let total = calendar.total {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text(total.formatted())
-                                .font(.largeTitle.bold().monospacedDigit())
-                                .tracking(-0.7)
-                                .foregroundStyle(.primary)
-                            Text("次贡献")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("近一年 · 当前连续 \(calendar.currentStreak) 天")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text("\(calendar.currentStreak)")
-                                .font(.largeTitle.bold().monospacedDigit())
-                                .tracking(-0.7)
-                                .foregroundStyle(.primary)
-                            Text("天连续")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("当前连续活跃")
-                            .font(.caption)
+            metricsRow
+        }
+    }
+
+    private var metricsRow: some View {
+        let totals = calendar.weekTotals
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+
+        return layout {
+            VStack(alignment: .leading, spacing: 3) {
+                if let total = calendar.total {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(total.formatted())
+                            .font(.largeTitle.bold().monospacedDigit())
+                            .tracking(-0.7)
+                            .foregroundStyle(.primary)
+                        Text("次贡献")
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
-                }
-                .accessibilityElement(children: .combine)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
-                    Text("本周贡献")
+                    Text("当前连续 \(calendar.currentStreak) 天")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("\(calendar.currentStreak)")
+                            .font(.largeTitle.bold().monospacedDigit())
+                            .tracking(-0.7)
+                            .foregroundStyle(.primary)
+                        Text("天连续")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("当前连续活跃")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if let current = totals.current {
-                        Text(current.formatted())
-                            .font(.title3.bold().monospacedDigit())
-                            .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                        if let previous = totals.previous {
-                            let difference = current - previous
-                            Text("较上周 \(difference > 0 ? "+" : "")\(difference.formatted())")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text("—")
-                            .font(.title3.bold())
-                            .foregroundStyle(.tertiary)
-                    }
                 }
-                .accessibilityElement(children: .combine)
             }
+            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+                Text("本周贡献")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let current = totals.current {
+                    Text(current.formatted())
+                        .font(.title3.bold().monospacedDigit())
+                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    if let previous = totals.previous {
+                        let difference = current - previous
+                        Text("较上周 \(difference > 0 ? "+" : "")\(difference.formatted())")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("—")
+                        .font(.title3.bold())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
     private var legendFooter: some View {
         HStack(spacing: 8) {
-            Text("近一年 · 点击方块查看详情")
+            Text(embeddedInForm ? "左右滑动 · 点击方块查看详情" : "近一年 · 点击方块查看详情")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -333,7 +366,7 @@ struct ContributionCalendarView: View {
             .contentShape(Rectangle())
         }
         .menuOrder(.fixed)
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .accessibilityLabel("选择年份，当前为 \(displayedYear) 年")
     }
 
@@ -450,7 +483,7 @@ struct ContributionCalendarView: View {
                             .frame(width: tileSize, height: tileSize)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .accessibilityLabel(dayAccessibility(day))
                     .popover(isPresented: Binding(
                         get: { selectedDayID == day.id },
@@ -499,5 +532,95 @@ struct ContributionCalendarView: View {
 
     private func dayAccessibility(_ day: DashboardContributionDay) -> String {
         "\(Self.dateFormatter.string(from: day.date))，\(dayCountText(day))"
+    }
+}
+
+/// Native grouped-form companion row showing the trailing 7 days of GitHub activity
+/// right below `ContributionCalendarView` inside Publish Studio (`HomeScreen`).
+struct ContributionRecentDaysRow: View {
+    let calendar: DashboardContributions
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var recentDays: [DashboardContributionDay] {
+        Array(calendar.days.suffix(7))
+    }
+
+    private var sevenDayTotal: Int? {
+        let counts = recentDays.compactMap(\.count)
+        guard counts.count == recentDays.count, !counts.isEmpty else { return nil }
+        return counts.reduce(0, +)
+    }
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 6))
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                Text("最近 7 天")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer(minLength: 8)
+
+                if let total = sevenDayTotal {
+                    Text("共 \(total.formatted()) 次")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            layout {
+                ForEach(recentDays) { day in
+                    let isAccessibilitySize = dynamicTypeSize.isAccessibilitySize
+                    let dayLayout = isAccessibilitySize
+                        ? AnyLayout(HStackLayout(spacing: 8))
+                        : AnyLayout(VStackLayout(spacing: 5))
+
+                    dayLayout {
+                        Text(day.count.map { $0.formatted() } ?? "—")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(day.hasActivity ? Color.adaptiveOnAccent(colorScheme) : Color.secondary)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 32, minHeight: 32)
+                            .background(
+                                day.hasActivity
+                                    ? Color.adaptiveAccent(colorScheme)
+                                    : DashboardStyle.heatmapTile(0, scheme: colorScheme),
+                                in: Capsule()
+                            )
+                        Text(Self.weekdayFormatter.string(from: day.date))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: isAccessibilitySize ? .leading : .center)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(dayAccessibility(day))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DashboardDates.dayFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日，EEEE"
+        return formatter
+    }()
+
+    private static let weekdayFormatter: DateFormatter = {
+        let formatter = DashboardDates.dayFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "EEE"
+        return formatter
+    }()
+
+    private func dayAccessibility(_ day: DashboardContributionDay) -> String {
+        let countText = day.count.map { "\($0.formatted()) 次贡献" } ?? "贡献强度 \(day.level) 级，次数未提供"
+        return "\(Self.dateFormatter.string(from: day.date))，\(countText)"
     }
 }

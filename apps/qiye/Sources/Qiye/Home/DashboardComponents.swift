@@ -97,6 +97,7 @@ struct DashboardErrorNote: View {
 
 struct DashboardWorkflowRow: View {
     let run: DashboardWorkflowRun
+    var embeddedInForm = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
 
@@ -105,7 +106,7 @@ struct DashboardWorkflowRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
 
-        return Link(destination: run.htmlURL) {
+        let rowLink = Link(destination: run.htmlURL) {
             layout {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(run.title)
@@ -122,23 +123,36 @@ struct DashboardWorkflowRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                statusPill
+                HStack(spacing: 6) {
+                    statusPill
+                    if embeddedInForm {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: embeddedInForm ? 44 : 48, alignment: .leading)
+            .padding(.horizontal, embeddedInForm ? 0 : 16)
+            .padding(.vertical, embeddedInForm ? 3 : 10)
             .contentShape(Rectangle())
         }
-        .buttonStyle(CollectionPressStyle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("在 GitHub 打开工作流运行详情")
+
+        if embeddedInForm {
+            rowLink
+        } else {
+            rowLink.buttonStyle(CollectionPressStyle())
+        }
     }
 
     private var statusPill: some View {
         HStack(spacing: 4) {
             Image(systemName: run.state.symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(run.state.color)
+                .foregroundStyle(run.state.tint(colorScheme))
             Text(run.state.label)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
@@ -146,7 +160,7 @@ struct DashboardWorkflowRow: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.05),
             in: Capsule()
         )
         .fixedSize(horizontal: true, vertical: false)
@@ -163,10 +177,23 @@ struct DashboardWorkflowRow: View {
 }
 
 extension DashboardRunState {
+    func tint(_ scheme: ColorScheme) -> Color {
+        switch self {
+        case .success, .running:
+            return Color.adaptiveAccent(scheme)
+        case .failure, .timedOut:
+            return scheme == .dark ? Color.actionDestructiveOnDark : Color.actionDestructive
+        case .queued, .waiting, .actionRequired:
+            return .secondary
+        default:
+            return .secondary
+        }
+    }
+
     var color: Color {
         switch self {
         case .success: return Color.appAccent
-        case .failure, .timedOut: return Color(red: 0.86, green: 0.26, blue: 0.26)
+        case .failure, .timedOut: return Color.actionDestructive
         case .running: return Color.appAccent
         case .queued, .waiting, .actionRequired: return .secondary
         default: return .secondary

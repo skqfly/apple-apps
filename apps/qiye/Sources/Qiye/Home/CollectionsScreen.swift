@@ -39,7 +39,7 @@ struct CollectionsScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 20) {
                 headerPulseSection
 
                 if hasEditorialSpotlight {
@@ -48,13 +48,11 @@ struct CollectionsScreen: View {
 
                 quickCreateBar
 
-                activitySection
-
                 siteDirectorySection
             }
             .padding(.horizontal, AppPageLayout.horizontalInset)
             .padding(.top, 2)
-            .padding(.bottom, 32)
+            .padding(.bottom, 36)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
@@ -149,38 +147,52 @@ struct CollectionsScreen: View {
             .accessibilityIdentifier("home-account-button")
         }
 
-        // Unified dual-icon Liquid Glass capsule with zero nested rings.
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button(action: showStudio) {
-                ToolbarActionIcon(
-                    pending.changes.isEmpty ? "发布工作台" : "发布工作台，\(pending.changes.count) 项待推送",
-                    systemImage: pending.changes.isEmpty ? "tray.and.arrow.up" : "tray.and.arrow.up.fill"
-                )
+        // Plan 1: Single symmetrical circular `+` when synced; add clean publish shortcut only when pending.
+        if pending.changes.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                createMenu
             }
-            .accessibilityIdentifier("home-studio-button")
+        } else {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    Haptics.light()
+                    showStudio()
+                } label: {
+                    ToolbarActionIcon(
+                        "发布工作台，\(pending.changes.count) 项待推送",
+                        systemImage: "arrow.up.circle.fill"
+                    )
+                }
+                .accessibilityLabel("发布工作台，\(pending.changes.count) 项待推送")
+                .accessibilityIdentifier("home-pending-publish-button")
 
-            Menu {
-                Button("写文章", systemImage: "doc.badge.plus") {
-                    showingBlogComposer = true
-                }
-                Button("写说说", systemImage: "plus.bubble") {
-                    showingComposer = true
-                }
-                Button("传照片", systemImage: "photo.badge.plus") {
-                    showingPhotoPicker = true
-                }
-                Divider()
-                if isSignedIn {
-                    Button("添加项目", systemImage: DirectoryKind.projects.symbol) { newEntry = .projects }
-                    Button("添加友链", systemImage: DirectoryKind.friends.symbol) { newEntry = .friends }
-                } else {
-                    Button("登录 GitHub 管理项目与友链", systemImage: "person.crop.circle", action: showAccount)
-                }
-            } label: {
-                ToolbarActionIcon("新建", systemImage: "plus")
+                createMenu
             }
-            .accessibilityIdentifier("home-create-menu")
         }
+    }
+
+    private var createMenu: some View {
+        Menu {
+            Button("写文章", systemImage: "doc.badge.plus") {
+                showingBlogComposer = true
+            }
+            Button("写说说", systemImage: "plus.bubble") {
+                showingComposer = true
+            }
+            Button("传照片", systemImage: "photo.badge.plus") {
+                showingPhotoPicker = true
+            }
+            Divider()
+            if isSignedIn {
+                Button("添加项目", systemImage: DirectoryKind.projects.symbol) { newEntry = .projects }
+                Button("添加友链", systemImage: DirectoryKind.friends.symbol) { newEntry = .friends }
+            } else {
+                Button("登录 GitHub 管理项目与友链", systemImage: "person.crop.circle", action: showAccount)
+            }
+        } label: {
+            ToolbarActionIcon("新建", systemImage: "plus")
+        }
+        .accessibilityIdentifier("home-create-menu")
     }
 
     // MARK: - 1. Whisper-Quiet Live Header & Conditional Publish Hero
@@ -203,11 +215,15 @@ struct CollectionsScreen: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
 
         return layout {
-            Button(action: showStudio) {
+            Button {
+                Haptics.light()
+                showStudio()
+            } label: {
                 ViewThatFits(in: .horizontal) {
                     pulseMetadataRow(includeLatency: true)
                     pulseMetadataRow(includeLatency: false)
                 }
+                .frame(minHeight: 32, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -217,11 +233,17 @@ struct CollectionsScreen: View {
                 Spacer(minLength: 6)
             }
 
-            Button(action: showStudio) {
+            Button {
+                Haptics.light()
+                showStudio()
+            } label: {
                 pulseStatusCapsule
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(CollectionPressStyle())
-            .accessibilityLabel(pending.changes.isEmpty ? "内容已同步，查看部署详情" : "\(pending.changes.count) 项待推送，打开发布工作台")
+            .accessibilityLabel(pulseStatusAccessibilityLabel)
+            .accessibilityIdentifier("home-studio-button")
         }
         .padding(.horizontal, 2)
     }
@@ -294,6 +316,16 @@ struct CollectionsScreen: View {
         return "查看站点与发布工作台"
     }
 
+    private var pulseStatusAccessibilityLabel: String {
+        if pending.isCommitting {
+            return "正在推送改动，查看发布工作台"
+        }
+        if !pending.changes.isEmpty {
+            return "\(pending.changes.count) 项待推送，打开发布工作台"
+        }
+        return "内容已同步，打开发布工作台"
+    }
+
     @ViewBuilder
     private var pulseStatusCapsule: some View {
         if pending.isCommitting {
@@ -305,8 +337,8 @@ struct CollectionsScreen: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(onAccent)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(accent, in: Capsule())
         } else if !pending.changes.isEmpty {
             HStack(spacing: 4) {
@@ -317,8 +349,8 @@ struct CollectionsScreen: View {
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(onAccent.opacity(0.75))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(accent, in: Capsule())
         } else {
             HStack(spacing: 3.5) {
@@ -329,16 +361,16 @@ struct CollectionsScreen: View {
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.048),
                 in: Capsule()
             )
             .overlay {
                 Capsule()
                     .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
                         lineWidth: 0.5
                     )
                     .allowsHitTesting(false)
@@ -406,10 +438,10 @@ struct CollectionsScreen: View {
                 .buttonStyle(CollectionPressStyle())
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .collectionSurface(radius: 18)
+        .collectionSurface(radius: 20)
     }
 
     private var pendingPreviewSummary: String {
@@ -458,7 +490,7 @@ struct CollectionsScreen: View {
     }
 
     private var editorialSpotlightSection: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 12) {
             sectionEyebrow("最近创作")
 
             if let latest = latestBlog {
@@ -835,52 +867,15 @@ struct CollectionsScreen: View {
                 .minimumScaleFactor(0.88)
         }
         .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 46)
-        .collectionSurface(radius: 15)
-        .contentShape(.rect(cornerRadius: 15))
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .collectionSurface(radius: 16)
+        .contentShape(.rect(cornerRadius: 16))
     }
 
-    // MARK: - 4. Swiss-Typography Monochrome Activity Card
-
-    @ViewBuilder
-    private var activitySection: some View {
-        if let calendar = dashboard.contributions.value {
-            ContributionCalendarView(
-                calendar: calendar,
-                isLoading: dashboard.contributions.isLoading,
-                compact: true
-            )
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("GitHub 活跃")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    if dashboard.contributions.isLoading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("重试") {
-                            Task { await dashboard.refresh() }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(accent)
-                    }
-                }
-                Text(dashboard.contributions.error ?? "正在读取 skqfly 的贡献热力图…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-            .collectionSurface(radius: 20)
-        }
-    }
-
-    // MARK: - 5. Calm Native Inset-Grouped "站点目录" Section
+    // MARK: - 4. Calm Native Inset-Grouped "站点目录" Section
 
     private var siteDirectorySection: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 10) {
             sectionEyebrow("站点目录")
 
             VStack(alignment: .leading, spacing: 0) {

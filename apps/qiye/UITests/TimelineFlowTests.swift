@@ -126,8 +126,8 @@ final class TimelineFlowTests: XCTestCase {
 
     private func talkFilterOption(identifier: String, title: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR label == %@",
-            identifier, title
+            format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
+            identifier, title, "\(title)（"
         )).firstMatch
     }
 
@@ -228,17 +228,24 @@ final class TimelineFlowTests: XCTestCase {
 
         app.tabBars.buttons["首页"].tap()
         let projects = app.buttons["collection-projects"]
-        if !projects.isHittable { app.swipeUp() }
+        scrollToHittable(projects)
         XCTAssertTrue(projects.waitForExistence(timeout: 5))
         projects.tap()
         XCTAssertTrue(app.descendants(matching: .any)["directory-projects"].firstMatch.waitForExistence(timeout: 5))
         capture("Projects")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let friends = app.buttons["collection-friends"]
-        if !friends.isHittable { app.swipeUp() }
+        scrollToHittable(friends)
+        XCTAssertTrue(friends.waitForExistence(timeout: 5))
         friends.tap()
         XCTAssertTrue(app.descendants(matching: .any)["directory-friends"].firstMatch.waitForExistence(timeout: 5))
         capture("Friends")
+    }
+
+    private func scrollToHittable(_ element: XCUIElement, maxSwipes: Int = 3) {
+        for _ in 0..<maxSwipes where !element.isHittable {
+            app.swipeUp()
+        }
     }
 
     private func dragViewerDown() {

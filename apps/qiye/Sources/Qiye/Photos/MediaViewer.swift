@@ -6,28 +6,31 @@ struct MediaViewerItem: Identifiable, Equatable, Sendable {
     let id: String
     let url: URL
     var previewURL: URL? = nil
+    var fallbackPreviewURL: URL? = nil
 }
 
-/// Present in a fullScreenCover. Supports pinch/double-tap zoom, vertical drag dismiss,
-/// single-tap immersive chrome toggle, and a bottom thumbnail scrubber strip.
+/// Present in a fullScreenCover. Supports native UIScrollView pinch/double-tap zoom,
+/// interactive pull-down dismiss, optional pull-up drawer trigger, horizontal paging,
+/// and single-tap immersive chrome toggle.
 @MainActor
 struct MediaViewer: View {
     let items: [MediaViewerItem]
     let actions: AnyView?
     let allowsDismissal: Bool
     var onIndexChange: ((Int) -> Void)?
+    var onSwipeUp: (() -> Void)?
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.offlineWebsite) private var offlineWebsite
-    @Environment(\.usesCollectionZoom) private var usesNativeZoom
+
     @State private var index: Int
-    @State private var zoom: CGFloat = 1
-    @GestureState private var magnification: CGFloat = 1
+    @State private var isZoomed = false
+    @State private var zoomResetToken = 0
     @GestureState private var isDragging = false
-    @State private var pan: CGSize = .zero
-    @State private var panOrigin: CGSize = .zero
     @State private var pageOffset: CGFloat = 0
     @State private var dismissOffset: CGFloat = 0
+    @State private var pullUpOffset: CGFloat = 0
     @State private var dragAxis: DragAxis?
     @State private var showsChrome = true
     @State private var isSaving = false
@@ -37,34 +40,68 @@ struct MediaViewer: View {
     @State private var isPreparingShare = false
     @State private var shareTask: Task<Void, Never>?
 
-    init(items: [MediaViewerItem], initialIndex: Int = 0, actions: AnyView? = nil,
-         allowsDismissal: Bool = true, onIndexChange: ((Int) -> Void)? = nil) {
+    init(
+        items: [MediaViewerItem],
+        initialIndex: Int = 0,
+        actions: AnyView? = nil,
+        allowsDismissal: Bool = true,
+        onIndexChange: ((Int) -> Void)? = nil,
+        onSwipeUp: (() -> Void)? = nil
+    ) {
         self.items = items
         self.actions = actions
         self.allowsDismissal = allowsDismissal
         self.onIndexChange = onIndexChange
+        self.onSwipeUp = onSwipeUp
         _index = State(initialValue: min(max(initialIndex, 0), max(items.count - 1, 0)))
     }
 
-    private enum DragAxis { case horizontal, vertical, pan, ignored }
+    private enum DragAxis {
+        case horizontal
+        case verticalDown
+        case verticalUp
+        case ignored
+    }
+
     private struct ShareAsset: Identifiable {
         let url: URL
         var id: URL { url }
     }
-    private var current: MediaViewerItem? { items.indices.contains(index) ? offlineItem(items[index]) : nil }
-    private var effectiveZoom: CGFloat { min(max(zoom * magnification, 1), 5) }
+
+    private struct IndexedMediaItem: Identifiable {
+        let position: Int
+        let item: MediaViewerItem
+        var id: String { item.id }
+    }
+
+    private var current: MediaViewerItem? {
+        items.indices.contains(index) ? offlineItem(items[index]) : nil
+    }
+
     private var chromeOpacity: Double {
         guard showsChrome else { return 0 }
-        return Double(max(0, 1 - dismissOffset / 180))
+        let downFade = max(0, 1 - dismissOffset / 140)
+        let upFade = max(0, 1 - abs(pullUpOffset) / 90)
+        return Double(min(downFade, upFade))
     }
-    private var nearbyItems: [MediaViewerItem] {
-        items.enumerated().filter { abs($0.offset - index) <= 1 }.map(\.element)
+
+    private var backdropOpacity: Double {
+        Double(max(0.18, 1 - dismissOffset / 280))
+    }
+
+    private var nearbyItems: [IndexedMediaItem] {
+        guard !items.isEmpty else { return [] }
+        let lower = max(0, index - 1)
+        let upper = min(items.count - 1, index + 1)
+        guard lower <= upper else { return [] }
+        return (lower...upper).map { IndexedMediaItem(position: $0, item: items[$0]) }
     }
 
     private func offlineItem(_ item: MediaViewerItem) -> MediaViewerItem {
         let preview = item.previewURL.map { offlineWebsite?.imageURL(for: $0) ?? WebsiteMedia.currentURL($0) }
+        let fallback = item.fallbackPreviewURL.map { offlineWebsite?.imageURL(for: $0) ?? WebsiteMedia.currentURL($0) }
         let original = offlineWebsite?.imageURL(for: item.url) ?? WebsiteMedia.currentURL(item.url)
-        return MediaViewerItem(id: item.id, url: original, previewURL: preview)
+        return MediaViewerItem(id: item.id, url: original, previewURL: preview, fallbackPreviewURL: fallback)
     }
 
     var body: some View {
@@ -72,16 +109,16 @@ struct MediaViewer: View {
             ZStack {
                 if current != nil {
                     imagePages(size: geometry.size)
-                        .simultaneousGesture(dragGesture(size: geometry.size))
-                        .simultaneousGesture(magnifyGesture)
-                        .onTapGesture(count: 2, perform: toggleZoom)
-                        .onTapGesture {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                                showsChrome.toggle()
-                            }
-                        }
+                        .simultaneousGesture(
+                            dragGesture(size: geometry.size),
+                            including: isZoomed ? .subviews : .all
+                        )
                         .accessibilityLabel("照片，第 \(index + 1) 张，共 \(items.count) 张")
-                        .accessibilityHint("单击隐藏或显示工具栏，左右滑动切换，双击缩放，向下滑动关闭")
+                        .accessibilityHint(
+                            onSwipeUp != nil
+                                ? "单击隐藏或显示工具栏，左右滑动切换，双击缩放，向上滑动查看详情，向下滑动关闭"
+                                : "单击隐藏或显示工具栏，左右滑动切换，双击缩放，向下滑动关闭"
+                        )
                         .accessibilityAdjustableAction { direction in
                             switch direction {
                             case .increment: turnPage(by: 1)
@@ -94,7 +131,9 @@ struct MediaViewer: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            .background { Color.black.ignoresSafeArea() }
+            .background {
+                Color.black.opacity(backdropOpacity).ignoresSafeArea()
+            }
             .overlay(alignment: .topLeading) {
                 Button {
                     dismiss()
@@ -107,144 +146,103 @@ struct MediaViewer: View {
                 .disabled(!allowsDismissal || !showsChrome)
                 .opacity(chromeOpacity)
                 .allowsHitTesting(showsChrome)
+                .accessibilityLabel("关闭")
                 .accessibilityIdentifier("media-viewer-close")
                 .padding(20)
             }
             .overlay(alignment: .top) {
                 if items.count > 1 {
-                    Text("\(index + 1) / \(items.count)")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.28), in: Capsule())
-                        .padding(.top, 30)
+                    counterPill
+                        .padding(.top, 28)
                         .opacity(chromeOpacity)
                         .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottom) {
-                bottomBar
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
+                controls
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
                     .opacity(chromeOpacity)
                     .allowsHitTesting(showsChrome)
             }
         }
+        .presentationBackground(.clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("media-viewer")
         .preferredColorScheme(.dark)
         .statusBarHidden()
-        .interactiveDismissDisabled(!allowsDismissal || effectiveZoom > 1)
+        .interactiveDismissDisabled(!allowsDismissal || isZoomed)
         .alert("照片", isPresented: $showsFeedback) {
             Button("好", role: .cancel) { }
         } message: { Text(feedback ?? "") }
         .sheet(item: $share) { asset in
             MediaShareSheet(url: asset.url)
         }
-        .onChange(of: index) { _, value in onIndexChange?(value) }
+        .onChange(of: index) { _, value in
+            isZoomed = false
+            onIndexChange?(value)
+        }
         .onChange(of: isDragging) { _, active in
             guard !active, dragAxis != nil else { return }
             dragAxis = nil
             animate {
                 pageOffset = 0
                 dismissOffset = 0
+                pullUpOffset = 0
             }
         }
         .onDisappear { shareTask?.cancel() }
     }
 
+    @ViewBuilder
+    private var counterPill: some View {
+        let label = Text("\(index + 1) / \(items.count)")
+            .font(.footnote.weight(.medium).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+        if #available(iOS 26, *) {
+            label
+                .glassEffect(.regular, in: .capsule)
+        } else {
+            label
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
+                }
+        }
+    }
+
     private func imagePages(size: CGSize) -> some View {
-        ZStack {
-            ForEach(nearbyItems) { item in
-                let position = items.firstIndex(where: { $0.id == item.id }) ?? index
-                MediaViewerImage(item: offlineItem(item))
-                    .frame(width: size.width, height: size.height)
-                    .scaleEffect(position == index ? effectiveZoom : 1)
-                    .offset(position == index ? pan : .zero)
-                    .offset(x: CGFloat(position - index) * size.width + pageOffset)
-                    .accessibilityHidden(position != index)
+        let pageStride = size.width + 16
+        let dismissScale = 1 - min(dismissOffset / max(size.height * 2.2, 1), 0.24)
+        return ZStack {
+            ForEach(nearbyItems) { entry in
+                let isCurrent = entry.position == index
+                ZoomablePhotoScrollView(
+                    item: offlineItem(entry.item),
+                    isActive: isCurrent,
+                    resetToken: zoomResetToken,
+                    reduceMotion: reduceMotion,
+                    onZoomStateChange: { zoomed in
+                        guard isCurrent else { return }
+                        if isZoomed != zoomed {
+                            isZoomed = zoomed
+                        }
+                    },
+                    onSingleTap: toggleChrome
+                )
+                .frame(width: size.width, height: size.height)
+                .offset(x: CGFloat(entry.position - index) * pageStride + pageOffset)
+                .accessibilityHidden(!isCurrent)
             }
         }
-        .offset(y: dismissOffset)
-        .scaleEffect(1 - min(dismissOffset / max(size.height, 1), 0.2))
-        .opacity(1 - min(dismissOffset / max(size.height, 1), 0.5))
+        .offset(y: dismissOffset + pullUpOffset)
+        .scaleEffect(dismissScale)
         .frame(width: size.width, height: size.height)
         .contentShape(.rect)
         .clipped()
-    }
-
-    private var bottomBar: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if items.count > 1 {
-                thumbnailStrip
-            } else {
-                Spacer(minLength: 0)
-            }
-            controls
-        }
-    }
-
-    private var thumbnailStrip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { offset, rawItem in
-                        let resolved = offlineItem(rawItem)
-                        let active = offset == index
-                        Button {
-                            Haptics.selection()
-                            animate {
-                                index = offset
-                                pageOffset = 0
-                                dismissOffset = 0
-                                resetZoom()
-                            }
-                        } label: {
-                            thumbnailCell(for: resolved, isActive: active)
-                        }
-                        .buttonStyle(.plain)
-                        .id(rawItem.id)
-                        .accessibilityLabel("切换到第 \(offset + 1) 张")
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-            }
-            .frame(maxWidth: .infinity, maxHeight: 48)
-            .liquidGlassCapsule(interactive: false)
-            .onChange(of: index, initial: true) { _, currentIdx in
-                guard items.indices.contains(currentIdx) else { return }
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                    proxy.scrollTo(items[currentIdx].id, anchor: .center)
-                }
-            }
-        }
-    }
-
-    private func thumbnailCell(for item: MediaViewerItem, isActive: Bool) -> some View {
-        let thumbURL = item.previewURL ?? item.url
-        return Group {
-            if thumbURL.isFileURL {
-                LocalPhotoImage(url: thumbURL, maximumPixelSize: 160)
-            } else {
-                AsyncImage(url: thumbURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Color.white.opacity(0.14)
-                    }
-                }
-            }
-        }
-        .frame(width: isActive ? 32 : 26, height: 36)
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.white.opacity(isActive ? 0.95 : 0.18), lineWidth: isActive ? 1.5 : 0.6)
-        }
-        .opacity(isActive ? 1.0 : 0.62)
     }
 
     private var controls: some View {
@@ -277,67 +275,82 @@ struct MediaViewer: View {
         .foregroundStyle(.white)
     }
 
-    private var magnifyGesture: some Gesture {
-        MagnifyGesture()
-            .updating($magnification) { value, state, _ in state = value.magnification }
-            .onEnded { value in
-                zoom = min(max(zoom * value.magnification, 1), 5)
-                if zoom <= 1 { resetZoom() }
-                pageOffset = 0
-                dismissOffset = 0
-                dragAxis = nil
-            }
-    }
-
     private func dragGesture(size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10)
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { value in
-                guard magnification == 1 else { return }
+                guard !isZoomed else { return }
+                let translation = value.translation
                 if dragAxis == nil {
-                    if zoom > 1 {
-                        dragAxis = .pan
-                        panOrigin = pan
+                    guard abs(translation.width) + abs(translation.height) >= 12 else { return }
+                    if abs(translation.width) > abs(translation.height) * 1.15, items.count > 1 {
+                        dragAxis = .horizontal
+                    } else if translation.height > 0, allowsDismissal {
+                        dragAxis = .verticalDown
+                    } else if translation.height < 0, onSwipeUp != nil {
+                        dragAxis = .verticalUp
                     } else {
-                        let translation = value.translation
-                        guard abs(translation.width) + abs(translation.height) >= 16 else { return }
-                        if abs(translation.width) > abs(translation.height) * 1.2 { dragAxis = .horizontal }
-                        else if allowsDismissal { dragAxis = .vertical }
-                        else { dragAxis = .ignored }
+                        dragAxis = .ignored
                     }
                 }
                 switch dragAxis {
-                case .pan:
-                    pan = CGSize(
-                        width: clamped(panOrigin.width + value.translation.width, limit: size.width * (zoom - 1) / 2),
-                        height: clamped(panOrigin.height + value.translation.height, limit: size.height * (zoom - 1) / 2)
-                    )
                 case .horizontal:
-                    let atEdge = (index == 0 && value.translation.width > 0) || (index == items.count - 1 && value.translation.width < 0)
-                    pageOffset = value.translation.width * (atEdge ? 0.25 : 1)
-                case .vertical: dismissOffset = max(value.translation.height, 0)
-                case .ignored, nil: break
+                    let atEdge = (index == 0 && translation.width > 0) || (index == items.count - 1 && translation.width < 0)
+                    pageOffset = translation.width * (atEdge ? 0.24 : 1)
+                case .verticalDown:
+                    dismissOffset = max(translation.height, 0)
+                    pullUpOffset = 0
+                case .verticalUp:
+                    dismissOffset = 0
+                    pullUpOffset = -min(abs(min(translation.height, 0)) * 0.35, 52)
+                case .ignored, nil:
+                    break
                 }
             }
             .onEnded { value in
-                defer { dragAxis = nil }
-                switch dragAxis {
-                case .vertical:
-                    if value.translation.height > 110 || (value.translation.height > 35 && value.predictedEndTranslation.height > 260) {
+                let finishedAxis = dragAxis
+                dragAxis = nil
+                switch finishedAxis {
+                case .verticalDown:
+                    if value.translation.height > 100
+                        || (value.translation.height > 32 && value.predictedEndTranslation.height > 240) {
                         dismiss()
-                    } else { animate { dismissOffset = 0 } }
+                    } else {
+                        animate { dismissOffset = 0 }
+                    }
+                case .verticalUp:
+                    let shouldOpenDrawer = value.translation.height < -56
+                        || (value.translation.height < -24 && value.predictedEndTranslation.height < -150)
+                    animate { pullUpOffset = 0 }
+                    if shouldOpenDrawer, let onSwipeUp {
+                        Haptics.light()
+                        onSwipeUp()
+                    }
                 case .horizontal:
                     let distance = value.translation.width
                     let predicted = value.predictedEndTranslation.width
-                    if abs(distance) > min(size.width * 0.22, 90) || abs(predicted) > size.width * 0.45 {
-                        turnPage(by: distance < 0 ? 1 : -1)
-                    } else { animate { pageOffset = 0 } }
-                case .pan, .ignored, nil: break
+                    let threshold = min(size.width * 0.22, 84)
+                    if abs(distance) > threshold || abs(predicted) > size.width * 0.42 {
+                        let delta = distance < 0 ? 1 : -1
+                        let target = min(max(index + delta, 0), max(items.count - 1, 0))
+                        if target != index {
+                            Haptics.selection()
+                            turnPage(by: delta)
+                        } else {
+                            animate { pageOffset = 0 }
+                        }
+                    } else {
+                        animate { pageOffset = 0 }
+                    }
+                case .ignored, nil:
+                    animate {
+                        pageOffset = 0
+                        dismissOffset = 0
+                        pullUpOffset = 0
+                    }
                 }
             }
     }
-
-    private func clamped(_ value: CGFloat, limit: CGFloat) -> CGFloat { min(max(value, -limit), limit) }
 
     private func turnPage(by delta: Int) {
         let next = min(max(index + delta, 0), max(items.count - 1, 0))
@@ -345,20 +358,16 @@ struct MediaViewer: View {
             index = next
             pageOffset = 0
             dismissOffset = 0
-            resetZoom()
+            pullUpOffset = 0
+            isZoomed = false
+            zoomResetToken += 1
         }
     }
 
-    private func toggleZoom() {
-        animate {
-            if zoom > 1 { resetZoom() } else { zoom = 2.5 }
+    private func toggleChrome() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            showsChrome.toggle()
         }
-    }
-
-    private func resetZoom() {
-        zoom = 1
-        pan = .zero
-        panOrigin = .zero
     }
 
     private func animate(_ changes: () -> Void) {
@@ -386,13 +395,18 @@ struct MediaViewer: View {
                 let request = PHAssetCreationRequest.forAsset()
                 request.addResource(with: .photo, fileURL: file, options: nil)
             }
+            Haptics.success()
             report("已保存到系统相册。")
         } catch is CancellationError {
-        } catch { report("保存失败：\(error.localizedDescription)") }
+        } catch {
+            Haptics.error()
+            report("保存失败：\(error.localizedDescription)")
+        }
     }
 
     private func prepareShare() {
         guard let item = current, !isPreparingShare else { return }
+        Haptics.light()
         isPreparingShare = true
         shareTask = Task {
             defer { isPreparingShare = false }
@@ -401,7 +415,10 @@ struct MediaViewer: View {
                 try Task.checkCancellation()
                 share = ShareAsset(url: file)
             } catch is CancellationError {
-            } catch { report("无法准备分享：\(error.localizedDescription)") }
+            } catch {
+                Haptics.error()
+                report("无法准备分享：\(error.localizedDescription)")
+            }
         }
     }
 
@@ -419,48 +436,447 @@ struct MediaViewer: View {
     }
 }
 
-@MainActor
-private struct MediaViewerImage: View {
-    let item: MediaViewerItem
-    @State private var retry = 0
+// MARK: - Native UIScrollView Zoom Canvas
 
-    var body: some View {
-        if item.url.isFileURL {
-            LocalPhotoImage(url: item.url, contentMode: .fit, maximumPixelSize: 4_096)
-        } else {
-            AsyncImage(url: item.url) { phase in
-                switch phase {
-                case .success(let image): image.resizable().scaledToFit()
-                case .empty:
-                    ZStack {
-                        preview
-                        ProgressView().tint(.white)
-                    }
-                case .failure:
-                    ZStack {
-                        preview.opacity(0.4)
-                        VStack(spacing: 12) {
-                            Label("照片加载失败", systemImage: "wifi.exclamationmark")
-                            Button("重试") { retry += 1 }.contentActionStyle()
-                        }
-                        .foregroundStyle(.white)
-                    }
-                @unknown default: ProgressView().tint(.white)
-                }
-            }
-            .id(retry)
+@MainActor
+private struct ZoomablePhotoScrollView: UIViewRepresentable {
+    let item: MediaViewerItem
+    let isActive: Bool
+    let resetToken: Int
+    let reduceMotion: Bool
+    let onZoomStateChange: (Bool) -> Void
+    let onSingleTap: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onZoomStateChange: onZoomStateChange,
+            onSingleTap: onSingleTap,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    func makeUIView(context: Context) -> PhotoZoomScrollView {
+        let scrollView = PhotoZoomScrollView()
+        let coordinator = context.coordinator
+        coordinator.attach(to: scrollView)
+        coordinator.load(item: item, force: true)
+        return scrollView
+    }
+
+    func updateUIView(_ uiView: PhotoZoomScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onZoomStateChange = onZoomStateChange
+        coordinator.onSingleTap = onSingleTap
+        coordinator.reduceMotion = reduceMotion
+        coordinator.load(item: item, force: false)
+
+        if !isActive {
+            coordinator.resetZoomProgrammatically(on: uiView, animated: false)
+        } else if resetToken != coordinator.lastResetToken {
+            coordinator.lastResetToken = resetToken
+            coordinator.resetZoomProgrammatically(on: uiView, animated: !reduceMotion)
         }
     }
 
-    @ViewBuilder
-    private var preview: some View {
-        if let preview = item.previewURL, preview != item.url {
-            if preview.isFileURL {
-                LocalPhotoImage(url: preview, contentMode: .fit)
-            } else {
-                AsyncImage(url: preview) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }
+    static func dismantleUIView(_ uiView: PhotoZoomScrollView, coordinator: Coordinator) {
+        coordinator.tearDown(from: uiView)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+        var onZoomStateChange: (Bool) -> Void
+        var onSingleTap: () -> Void
+        var reduceMotion: Bool
+        var lastResetToken = 0
+
+        private weak var scrollView: PhotoZoomScrollView?
+        private var singleTap: UITapGestureRecognizer?
+        private var doubleTap: UITapGestureRecognizer?
+        private var loadedItem: MediaViewerItem?
+        private var lastReportedZoomed = false
+        private var isProgrammaticReset = false
+        private var loadTask: Task<Void, Never>?
+
+        init(
+            onZoomStateChange: @escaping (Bool) -> Void,
+            onSingleTap: @escaping () -> Void,
+            reduceMotion: Bool
+        ) {
+            self.onZoomStateChange = onZoomStateChange
+            self.onSingleTap = onSingleTap
+            self.reduceMotion = reduceMotion
+            super.init()
+        }
+
+        func attach(to scrollView: PhotoZoomScrollView) {
+            self.scrollView = scrollView
+            scrollView.delegate = self
+
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.cancelsTouchesInView = false
+            doubleTap.delegate = self
+
+            let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+            singleTap.numberOfTapsRequired = 1
+            singleTap.cancelsTouchesInView = false
+            singleTap.require(toFail: doubleTap)
+            singleTap.delegate = self
+
+            scrollView.addGestureRecognizer(doubleTap)
+            scrollView.addGestureRecognizer(singleTap)
+            self.doubleTap = doubleTap
+            self.singleTap = singleTap
+
+            scrollView.onRetry = { [weak self] in
+                guard let self, let item = self.loadedItem else { return }
+                self.load(item: item, force: true)
             }
-        } else { Color.clear }
+        }
+
+        func tearDown(from scrollView: PhotoZoomScrollView) {
+            loadTask?.cancel()
+            loadTask = nil
+            if let singleTap { scrollView.removeGestureRecognizer(singleTap) }
+            if let doubleTap { scrollView.removeGestureRecognizer(doubleTap) }
+            singleTap = nil
+            doubleTap = nil
+            scrollView.onRetry = nil
+            scrollView.delegate = nil
+            self.scrollView = nil
+        }
+
+        func resetZoomProgrammatically(on scrollView: PhotoZoomScrollView, animated: Bool) {
+            isProgrammaticReset = true
+            if scrollView.zoomScale > 1.01 {
+                scrollView.setZoomScale(1.0, animated: animated)
+                scrollView.centerImage()
+            }
+            scrollView.panGestureRecognizer.isEnabled = false
+            lastReportedZoomed = false
+            isProgrammaticReset = false
+        }
+
+        func load(item: MediaViewerItem, force: Bool) {
+            if !force, loadedItem == item { return }
+            loadTask?.cancel()
+            loadedItem = item
+            guard let scrollView else { return }
+
+            resetZoomProgrammatically(on: scrollView, animated: false)
+
+            // Synchronous 0ms cache lookup eliminates any black flash when opening from a grid.
+            if let exactFull = RemoteImageCache.shared.image(for: item.url, maximumPixelSize: 4_096) {
+                scrollView.displayImage(exactFull, animated: false)
+                return
+            }
+
+            let warmPreview = RemoteImageCache.shared.anyCachedImage(for: item.url, preferredPixelSize: 4_096)
+                ?? item.previewURL.flatMap { RemoteImageCache.shared.anyCachedImage(for: $0, preferredPixelSize: 1_600) }
+                ?? item.fallbackPreviewURL.flatMap { RemoteImageCache.shared.anyCachedImage(for: $0, preferredPixelSize: 1_600) }
+
+            if let warmPreview {
+                scrollView.displayImage(warmPreview, animated: false)
+            } else {
+                scrollView.showLoading()
+            }
+
+            let shouldAnimate = !reduceMotion
+            loadTask = Task { [weak self] in
+                guard let self else { return }
+
+                // Stage 1: fetch lightweight preview quickly if nothing is visible yet.
+                if self.scrollView?.imageView.image == nil {
+                    let previewCandidates = [item.previewURL, item.fallbackPreviewURL].compactMap { $0 }
+                        .filter { $0 != item.url }
+                    for candidate in previewCandidates {
+                        if let preview = try? await RemoteImageCache.shared.loadImage(from: candidate, maximumPixelSize: 1_600) {
+                            guard !Task.isCancelled else { return }
+                            self.scrollView?.displayImage(preview, animated: shouldAnimate)
+                            break
+                        }
+                    }
+                }
+
+                // Stage 2: upgrade seamlessly to crisp full-resolution asset.
+                do {
+                    let fullImage = try await RemoteImageCache.shared.loadImage(from: item.url, maximumPixelSize: 4_096)
+                    guard !Task.isCancelled else { return }
+                    let hadImage = self.scrollView?.imageView.image != nil
+                    self.scrollView?.displayImage(fullImage, animated: shouldAnimate && hadImage)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if self.scrollView?.imageView.image == nil,
+                       let fallback = item.fallbackPreviewURL,
+                       let fallbackImage = try? await RemoteImageCache.shared.loadImage(from: fallback, maximumPixelSize: 1_600) {
+                        guard !Task.isCancelled else { return }
+                        self.scrollView?.displayImage(fallbackImage, animated: shouldAnimate)
+                    }
+                    let hasPreview = self.scrollView?.imageView.image != nil
+                    if item.url.isFileURL && hasPreview {
+                        return
+                    }
+                    self.scrollView?.showFailure(keepPreview: hasPreview)
+                }
+            }
+        }
+
+        func syncZoomState(for scrollView: UIScrollView) {
+            let zoomed = scrollView.zoomScale > 1.01
+            scrollView.panGestureRecognizer.isEnabled = zoomed
+            guard !isProgrammaticReset else { return }
+            if zoomed != lastReportedZoomed {
+                lastReportedZoomed = zoomed
+                onZoomStateChange(zoomed)
+            }
+        }
+
+        // MARK: UIScrollViewDelegate
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+            (scrollView as? PhotoZoomScrollView)?.imageView
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            (scrollView as? PhotoZoomScrollView)?.centerImage()
+            syncZoomState(for: scrollView)
+        }
+
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            let zoomed = scale > 1.01
+            scrollView.panGestureRecognizer.isEnabled = zoomed
+            if !zoomed {
+                (scrollView as? PhotoZoomScrollView)?.centerImage()
+            }
+            guard !isProgrammaticReset else { return }
+            if zoomed != lastReportedZoomed {
+                lastReportedZoomed = zoomed
+                onZoomStateChange(zoomed)
+            }
+        }
+
+        // MARK: UIGestureRecognizerDelegate & Actions
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UIControl { return false }
+                view = current.superview
+            }
+            return true
+        }
+
+        @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended else { return }
+            onSingleTap()
+        }
+
+        @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let scrollView else { return }
+            let location = recognizer.location(in: scrollView.imageView)
+            scrollView.handleDoubleTap(at: location, animated: !reduceMotion)
+            syncZoomState(for: scrollView)
+        }
+    }
+}
+
+@MainActor
+private final class PhotoZoomScrollView: UIScrollView {
+    let imageView = UIImageView()
+    var onRetry: (() -> Void)?
+
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let failureStack = UIStackView()
+    private var lastLayoutBoundsSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        decelerationRate = .fast
+        minimumZoomScale = 1.0
+        maximumZoomScale = 5.0
+        bounces = true
+        bouncesZoom = true
+        alwaysBounceHorizontal = false
+        alwaysBounceVertical = false
+        panGestureRecognizer.isEnabled = false
+        isAccessibilityElement = false
+
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.isUserInteractionEnabled = false
+        imageView.isAccessibilityElement = false
+        addSubview(imageView)
+
+        spinner.color = .white
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+
+        setupFailureOverlay()
+
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: frameLayoutGuide.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: frameLayoutGuide.centerYAnchor),
+            failureStack.centerXAnchor.constraint(equalTo: frameLayoutGuide.centerXAnchor),
+            failureStack.centerYAnchor.constraint(equalTo: frameLayoutGuide.centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupFailureOverlay() {
+        failureStack.axis = .vertical
+        failureStack.alignment = .center
+        failureStack.spacing = 12
+        failureStack.isHidden = true
+        failureStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = UIImageView(image: UIImage(systemName: "wifi.exclamationmark"))
+        icon.tintColor = .white
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)
+
+        let label = UILabel()
+        label.text = "照片加载失败"
+        label.textColor = .white
+        label.font = .preferredFont(forTextStyle: .callout)
+
+        var config = UIButton.Configuration.filled()
+        config.title = "重试"
+        config.baseBackgroundColor = UIColor.white.withAlphaComponent(0.18)
+        config.baseForegroundColor = .white
+        config.cornerStyle = .capsule
+        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+
+        let retryButton = UIButton(configuration: config)
+        retryButton.addTarget(self, action: #selector(handleRetryTap), for: .touchUpInside)
+
+        failureStack.addArrangedSubview(icon)
+        failureStack.addArrangedSubview(label)
+        failureStack.addArrangedSubview(retryButton)
+        addSubview(failureStack)
+    }
+
+    @objc private func handleRetryTap() {
+        onRetry?()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if bounds.size != lastLayoutBoundsSize {
+            lastLayoutBoundsSize = bounds.size
+            if zoomScale <= 1.01 {
+                resetImageLayout(recenter: true)
+            } else {
+                centerImage()
+            }
+        } else if !isZooming && !isDragging && !isDecelerating {
+            centerImage()
+        }
+    }
+
+    func showLoading() {
+        imageView.image = nil
+        imageView.alpha = 1.0
+        failureStack.isHidden = true
+        spinner.startAnimating()
+        resetImageLayout(recenter: true)
+    }
+
+    func showFailure(keepPreview: Bool) {
+        spinner.stopAnimating()
+        imageView.alpha = keepPreview ? 0.42 : 0.0
+        failureStack.isHidden = false
+    }
+
+    func displayImage(_ image: UIImage, animated: Bool) {
+        spinner.stopAnimating()
+        failureStack.isHidden = true
+        imageView.alpha = 1.0
+
+        let applyImage = {
+            self.imageView.image = image
+        }
+        if animated {
+            UIView.transition(
+                with: imageView,
+                duration: 0.18,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: applyImage
+            )
+        } else {
+            applyImage()
+        }
+
+        if zoomScale <= 1.01 {
+            resetImageLayout(recenter: true)
+        }
+    }
+
+    func resetImageLayout(recenter: Bool) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let fittedSize: CGSize
+        if let image = imageView.image, image.size.width > 0, image.size.height > 0 {
+            let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            fittedSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        } else {
+            fittedSize = bounds.size
+        }
+
+        if zoomScale != 1.0 {
+            zoomScale = 1.0
+        }
+        imageView.transform = .identity
+        imageView.frame = CGRect(origin: .zero, size: fittedSize)
+        contentSize = fittedSize
+        centerImage()
+        if recenter {
+            contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        }
+        panGestureRecognizer.isEnabled = false
+    }
+
+    func centerImage() {
+        let horizontalInset = max((bounds.width - contentSize.width) * 0.5, 0)
+        let verticalInset = max((bounds.height - contentSize.height) * 0.5, 0)
+        let target = UIEdgeInsets(
+            top: verticalInset,
+            left: horizontalInset,
+            bottom: verticalInset,
+            right: horizontalInset
+        )
+        if abs(contentInset.top - target.top) > 0.5 || abs(contentInset.left - target.left) > 0.5 {
+            contentInset = target
+        }
+    }
+
+    func handleDoubleTap(at locationInImageView: CGPoint, animated: Bool) {
+        if zoomScale > 1.01 {
+            setZoomScale(1.0, animated: animated)
+        } else {
+            guard imageView.image != nil, bounds.width > 0, bounds.height > 0 else { return }
+            let targetScale: CGFloat = 2.5
+            let clampedX = min(max(locationInImageView.x, 0), imageView.bounds.width)
+            let clampedY = min(max(locationInImageView.y, 0), imageView.bounds.height)
+            let zoomWidth = bounds.width / targetScale
+            let zoomHeight = bounds.height / targetScale
+            let zoomRect = CGRect(
+                x: clampedX - zoomWidth * 0.5,
+                y: clampedY - zoomHeight * 0.5,
+                width: zoomWidth,
+                height: zoomHeight
+            )
+            zoom(to: zoomRect, animated: animated)
+        }
     }
 }
 

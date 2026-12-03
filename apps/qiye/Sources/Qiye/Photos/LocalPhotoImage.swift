@@ -13,8 +13,56 @@ final class ImageThumbnailCache: @unchecked Sendable {
         cache.object(forKey: key(for: url, pixelSize: pixelSize))
     }
 
+    func anyCachedImage(for url: URL, preferredPixelSize: Int) -> CGImage? {
+        if let exact = image(for: url, pixelSize: preferredPixelSize) {
+            return exact
+        }
+        for size in [4_096, 1_600, 1_200, 900, 600] where size != preferredPixelSize {
+            if let hit = image(for: url, pixelSize: size) {
+                return hit
+            }
+        }
+        return nil
+    }
+
     func setImage(_ image: CGImage, for url: URL, pixelSize: Int) {
         cache.setObject(image, forKey: key(for: url, pixelSize: pixelSize))
+    }
+
+    /// Decodes a local image file with EXIF orientation applied and downsampled to
+    /// `maximumPixelSize` without upscaling smaller originals.
+    nonisolated static func decode(_ sourceURL: URL, maximumPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else { return nil }
+        return decode(source: source, maximumPixelSize: maximumPixelSize)
+    }
+
+    /// Decodes raw image bytes with EXIF orientation applied and downsampled to
+    /// `maximumPixelSize` without upscaling smaller originals.
+    nonisolated static func decode(data: Data, maximumPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return decode(source: source, maximumPixelSize: maximumPixelSize)
+    }
+
+    nonisolated private static func decode(source: CGImageSource, maximumPixelSize: Int) -> CGImage? {
+        var targetMaxPixelSize = max(maximumPixelSize, 64)
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+           let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue {
+            let longestSide = max(pixelWidth, pixelHeight)
+            if longestSide > 0 {
+                targetMaxPixelSize = min(targetMaxPixelSize, longestSide)
+            }
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetMaxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return thumbnail
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     private func key(for url: URL, pixelSize: Int) -> NSString {
@@ -29,6 +77,21 @@ struct LocalPhotoImage: View {
     var maximumPixelSize = 600
     @State private var image: CGImage?
     @State private var failed = false
+
+    init(
+        url: URL,
+        fallbackURL: URL? = nil,
+        contentMode: ContentMode = .fill,
+        maximumPixelSize: Int = 600
+    ) {
+        self.url = url
+        self.fallbackURL = fallbackURL
+        self.contentMode = contentMode
+        self.maximumPixelSize = maximumPixelSize
+        let cached = ImageThumbnailCache.shared.image(for: url, pixelSize: maximumPixelSize)
+            ?? fallbackURL.flatMap { ImageThumbnailCache.shared.image(for: $0, pixelSize: maximumPixelSize) }
+        _image = State(initialValue: cached)
+    }
 
     var body: some View {
         Group {
@@ -54,7 +117,8 @@ struct LocalPhotoImage: View {
                 failed = false
                 return
             }
-            if let fallback = fallbackURL, let cached = ImageThumbnailCache.shared.image(for: fallback, pixelSize: maximumPixelSize) {
+            if let fallback = fallbackURL,
+               let cached = ImageThumbnailCache.shared.image(for: fallback, pixelSize: maximumPixelSize) {
                 image = cached
                 failed = false
                 return
@@ -65,8 +129,8 @@ struct LocalPhotoImage: View {
             let fallback = fallbackURL
             let pixelSize = maximumPixelSize
             let decoded = await Task.detached(priority: .userInitiated) {
-                LocalPhotoImage.decode(sourceURL, maximumPixelSize: pixelSize)
-                    ?? fallback.flatMap { LocalPhotoImage.decode($0, maximumPixelSize: pixelSize) }
+                ImageThumbnailCache.decode(sourceURL, maximumPixelSize: pixelSize)
+                    ?? fallback.flatMap { ImageThumbnailCache.decode($0, maximumPixelSize: pixelSize) }
             }.value
             guard !Task.isCancelled else { return }
             if let decoded {
@@ -78,21 +142,5 @@ struct LocalPhotoImage: View {
                 failed = true
             }
         }
-    }
-
-    /// Prefers a cached thumbnail, then falls back to the full-size image so a
-    /// valid photo never shows an error just because thumbnail creation was skipped.
-    nonisolated private static func decode(_ sourceURL: URL, maximumPixelSize: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
-            kCGImageSourceShouldCacheImmediately: true
-        ]
-        if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-            return thumbnail
-        }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }

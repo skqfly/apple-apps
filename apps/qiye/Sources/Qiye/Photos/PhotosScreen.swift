@@ -633,12 +633,18 @@ struct PhotosScreen: View {
 
     @ViewBuilder
     private func photoImage(_ photo: WebsitePhoto) -> some View {
+        let tilePixels = layout == .standard ? 600 : 900
         if let local = library.localPreviewURL(for: photo.id) {
-            LocalPhotoImage(url: local)
+            LocalPhotoImage(url: local, maximumPixelSize: tilePixels)
         } else if photo.preview.isFileURL {
-            LocalPhotoImage(url: photo.preview)
+            LocalPhotoImage(url: photo.preview, maximumPixelSize: tilePixels)
         } else {
-            RemotePhotoImage(url: photo.preview, allowsRetry: false, bundledPreviewID: store.bundledPreviewID(for: photo))
+            RemotePhotoImage(
+                url: photo.preview,
+                allowsRetry: false,
+                bundledPreviewID: store.bundledPreviewID(for: photo),
+                maximumPixelSize: tilePixels
+            )
         }
     }
 
@@ -1015,6 +1021,7 @@ struct PhotosScreen: View {
     }
 
     private func open(_ photo: PhotoSelection) {
+        Haptics.light()
         gallery = PhotoGallery(
             selection: photo,
             photos: orderedWebsitePhotos,

@@ -14,6 +14,7 @@ struct TalksScreen: View {
     @State private var composer = false
     @State private var editing: TalkPost?
     @State private var viewing: TalkGallerySelection?
+    @State private var viewingSourceID: String?
     @State private var deleting: TalkPost?
     @State private var notice: String?
     @State private var statusFilter: ContentStatusFilter?
@@ -150,9 +151,22 @@ struct TalksScreen: View {
                 showNotice("已保存修改，可在首页一键推送后更新线上网站")
             }
         }
-        .fullScreenCover(item: $viewing) { selection in
-            MediaViewer(items: selection.items, initialIndex: selection.initialIndex)
-                .collectionZoomDestination(id: selection.sourceID, namespace: imageZoom, enabled: !reduceMotion)
+        .fullScreenCover(item: $viewing, onDismiss: { viewingSourceID = nil }) { selection in
+            let items = selection.items
+            MediaViewer(
+                items: items,
+                initialIndex: selection.initialIndex,
+                onIndexChange: { newIndex in
+                    if items.indices.contains(newIndex) {
+                        viewingSourceID = items[newIndex].id
+                    }
+                }
+            )
+            .collectionZoomDestination(
+                id: viewingSourceID ?? selection.sourceID,
+                namespace: imageZoom,
+                enabled: !reduceMotion
+            )
         }
         .confirmationDialog("移到回收站？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("移到回收站", role: .destructive) {
@@ -199,7 +213,12 @@ struct TalksScreen: View {
                 }
             },
             imageZoom: imageZoom,
-            openImage: { index in viewing = TalkGallerySelection(post: post, index: index) }
+            openImage: { index in
+                Haptics.light()
+                let selection = TalkGallerySelection(post: post, index: index)
+                viewingSourceID = selection.sourceID
+                viewing = selection
+            }
         )
         .contextMenu {
             talkMenuItems(for: post, state: state)
@@ -766,18 +785,20 @@ private struct TalkImageGrid: View {
         Button { open(index) } label: {
             Color.appSurface.aspectRatio(ratio, contentMode: .fit)
                 .overlay {
-                    if let url = image.url {
-                        Group {
-                            if url.isFileURL { LocalPhotoImage(url: url) }
-                            else if let local = offlineWebsite?.imageURL(for: url) { LocalPhotoImage(url: local) }
-                            else {
-                                AsyncImage(url: url) { phase in
-                                    if let loaded = phase.image { loaded.resizable().scaledToFill() }
-                                    else { Color.secondary.opacity(0.12).overlay { Image(systemName: "photo").foregroundStyle(.secondary) } }
+                    GeometryReader { geometry in
+                        if let url = image.url {
+                            Group {
+                                if url.isFileURL { LocalPhotoImage(url: url, maximumPixelSize: 900) }
+                                else if let local = offlineWebsite?.imageURL(for: url) { LocalPhotoImage(url: local, maximumPixelSize: 900) }
+                                else {
+                                    RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 900)
                                 }
                             }
-                        }.allowsHitTesting(false)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                        }
                     }
+                    .allowsHitTesting(false)
                 }
                 .clipped().clipShape(.rect(cornerRadius: 9)).contentShape(.rect)
                 .collectionZoomSource(id: TalkGallerySelection.sourceID(postID: postID, index: index), namespace: imageZoom)

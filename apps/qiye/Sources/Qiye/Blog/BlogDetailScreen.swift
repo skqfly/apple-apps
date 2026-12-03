@@ -69,10 +69,16 @@ struct EditorialFlowLayout: Layout {
 
 @MainActor
 struct ArticleEditorialView: View {
+    struct InlineImageHandler {
+        let onSelect: (String) -> Void
+    }
+
     let post: BlogPost
     let blocks: [MarkdownBlock]
     let isDraft: Bool
     var emptyBodyText: String? = nil
+    var zoomNamespace: Namespace.ID? = nil
+    var inlineImageHandler: InlineImageHandler? = nil
     var onTapCover: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
@@ -104,7 +110,12 @@ struct ArticleEditorialView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
             } else {
-                MarkdownBlocks(blocks: blocks, baseURL: post.websiteURL)
+                MarkdownBlocks(
+                    blocks: blocks,
+                    baseURL: post.websiteURL,
+                    zoomNamespace: zoomNamespace,
+                    onSelectImage: inlineImageHandler?.onSelect
+                )
             }
         }
         .padding(.horizontal, 20)
@@ -219,34 +230,39 @@ struct ArticleEditorialView: View {
                     .frame(height: 215)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
-                let imageCard = Group {
-                    if let local {
-                        LocalPhotoImage(url: local, maximumPixelSize: 1_600)
-                    } else {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Color.primary.opacity(0.05)
+                let imageCard = Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 220)
+                    .overlay {
+                        GeometryReader { geometry in
+                            Group {
+                                if let local {
+                                    LocalPhotoImage(url: local, contentMode: .fill, maximumPixelSize: 1_600)
+                                } else {
+                                    RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 1_600)
+                                }
                             }
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
                         }
+                        .allowsHitTesting(false)
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 220)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
-                            lineWidth: 0.75
-                        )
-                }
-                .shadow(
-                    color: colorScheme == .dark ? .clear : Color.black.opacity(0.05),
-                    radius: 14, y: 4
-                )
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
+                    .shadow(
+                        color: colorScheme == .dark ? .clear : Color.black.opacity(0.05),
+                        radius: 14, y: 4
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .optionalCollectionZoomSource(id: "cover-\(post.id)", namespace: zoomNamespace)
 
                 if let onTapCover {
                     Button {
@@ -257,6 +273,7 @@ struct ArticleEditorialView: View {
                     .buttonStyle(CollectionPressStyle())
                     .accessibilityLabel(trimmedAlt.isEmpty ? "文章封面图" : trimmedAlt)
                     .accessibilityHint("轻点全屏缩放查看")
+                    .accessibilityIdentifier("blog-cover-image")
                 } else {
                     imageCard
                         .accessibilityLabel(trimmedAlt.isEmpty ? "文章封面图" : trimmedAlt)
@@ -289,10 +306,19 @@ struct BlogDetailScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var viewingCover = false
+    @State private var activeMedia: ArticleMediaGallery?
+    @State private var activeMediaSourceID: String?
     @State private var showingEditor = false
     @State private var confirmsTrash = false
     @State private var notice: String?
+    @Namespace private var articleImageZoom
+
+    private struct ArticleMediaGallery: Identifiable {
+        let id = UUID()
+        let items: [MediaViewerItem]
+        let initialIndex: Int
+        let sourceID: String
+    }
 
     private var currentPost: BlogPost {
         library?.visibleBlogs().first(where: { $0.path == post.path }) ?? post
@@ -304,6 +330,7 @@ struct BlogDetailScreen: View {
 
     var body: some View {
         let active = currentPost
+        let blocks = MarkdownBlock.parse(active.body)
         ScrollView {
             VStack(spacing: 0) {
                 if let notice {
@@ -320,13 +347,18 @@ struct BlogDetailScreen: View {
 
                 ArticleEditorialView(
                     post: active,
-                    blocks: MarkdownBlock.parse(active.body),
+                    blocks: blocks,
                     isDraft: currentState == .unpublished,
-                    emptyBodyText: nil
-                ) {
-                    Haptics.light()
-                    viewingCover = true
-                }
+                    emptyBodyText: nil,
+                    zoomNamespace: articleImageZoom,
+                    inlineImageHandler: ArticleEditorialView.InlineImageHandler { itemID in
+                        openArticleMedia(startingAtID: itemID, post: active, blocks: blocks)
+                    },
+                    onTapCover: {
+                        Haptics.light()
+                        openArticleMedia(startingAtID: "cover-\(active.id)", post: active, blocks: blocks)
+                    }
+                )
             }
         }
         .appPageBackground()
@@ -415,11 +447,37 @@ struct BlogDetailScreen: View {
         } message: {
             Text("文章将移入个人中心回收站；若已在线上发表，推送后将从网站移除。")
         }
-        .fullScreenCover(isPresented: $viewingCover) {
-            if let url = active.imageURL {
-                MediaViewer(items: [MediaViewerItem(id: "cover-\(active.id)", url: url)])
-            }
+        .fullScreenCover(item: $activeMedia, onDismiss: { activeMediaSourceID = nil }) { gallery in
+            MediaViewer(
+                items: gallery.items,
+                initialIndex: gallery.initialIndex,
+                onIndexChange: { newIndex in
+                    if gallery.items.indices.contains(newIndex) {
+                        activeMediaSourceID = gallery.items[newIndex].id
+                    }
+                }
+            )
+            .collectionZoomDestination(
+                id: activeMediaSourceID ?? gallery.sourceID,
+                namespace: articleImageZoom,
+                enabled: !reduceMotion
+            )
         }
+    }
+
+    private func openArticleMedia(startingAtID targetID: String, post: BlogPost, blocks: [MarkdownBlock]) {
+        var galleryItems: [MediaViewerItem] = []
+        if post.hasCustomCover,
+           let coverURL = post.imageURL,
+           coverURL.pathExtension.lowercased() != "svg" {
+            galleryItems.append(MediaViewerItem(id: "cover-\(post.id)", url: coverURL))
+        }
+        galleryItems.append(contentsOf: MarkdownBlocks.mediaItems(in: blocks, baseURL: post.websiteURL))
+        guard !galleryItems.isEmpty else { return }
+        let startIndex = galleryItems.firstIndex { $0.id == targetID } ?? 0
+        let resolvedSourceID = galleryItems[startIndex].id
+        activeMediaSourceID = resolvedSourceID
+        activeMedia = ArticleMediaGallery(items: galleryItems, initialIndex: startIndex, sourceID: resolvedSourceID)
     }
 
     private func updateState(_ target: ContentStatusFilter, in library: ContentLibraryStore) {
@@ -442,6 +500,17 @@ struct BlogDetailScreen: View {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                 if notice == text { notice = nil }
             }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func optionalCollectionZoomSource(id: String, namespace: Namespace.ID?) -> some View {
+        if let namespace {
+            collectionZoomSource(id: id, namespace: namespace)
+        } else {
+            self
         }
     }
 }

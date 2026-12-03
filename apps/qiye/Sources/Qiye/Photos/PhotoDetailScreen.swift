@@ -50,9 +50,20 @@ struct PhotoDetailScreen: View {
         selections.map { selected in
             switch selected {
             case .website(let photo):
-                MediaViewerItem(id: selected.id, url: photo.src, previewURL: photo.previewLarge)
+                let localPreview = library.localPreviewURL(for: photo.id)
+                let bundledPreview = store.bundledPreviewID(for: photo).flatMap { previewID in
+                    Bundle.main.url(forResource: previewID, withExtension: "jpg", subdirectory: "PhotoPreviews")
+                        ?? Bundle.main.url(forResource: previewID, withExtension: "jpg")
+                }
+                let fallbackPreview = bundledPreview ?? (photo.preview != photo.previewLarge ? photo.preview : nil)
+                return MediaViewerItem(
+                    id: selected.id,
+                    url: photo.src,
+                    previewURL: localPreview ?? photo.previewLarge,
+                    fallbackPreviewURL: fallbackPreview
+                )
             case .local(let draft):
-                MediaViewerItem(
+                return MediaViewerItem(
                     id: selected.id,
                     url: store.fileURL(for: draft),
                     previewURL: store.fileURL(for: draft, thumbnail: true)
@@ -71,6 +82,10 @@ struct PhotoDetailScreen: View {
                 currentIndex = index
                 let resolved = selections.indices.contains(index) ? selections[index] : selection
                 onPhotoChange(resolved.id)
+            },
+            onSwipeUp: {
+                guard !isWorking else { return }
+                showsInfo = true
             }
         )
         .accessibilityElement(children: .contain)
@@ -103,8 +118,11 @@ struct PhotoDetailScreen: View {
                     showsInfo = false
                 }
             )
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.fraction(0.46), .large])
             .presentationDragIndicator(.visible)
+            .presentationCornerRadius(32)
+            .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.46)))
+            .photoDrawerBackground()
         }
         .confirmationDialog("移到回收站？", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("移到回收站", role: .destructive) { moveToTrash() }
@@ -290,7 +308,20 @@ struct PhotoDetailScreen: View {
     }
 }
 
-// MARK: - Apple Photos-Style Minimal Metadata Sheet
+// MARK: - iOS 26 Liquid Glass Pull-Up Photo Drawer
+
+private extension View {
+    @ViewBuilder
+    func photoDrawerBackground() -> some View {
+        if #available(iOS 26, *) {
+            // Preserve iOS 26 native Liquid Glass partial-height drawer material
+            // rather than overriding with an opaque wall.
+            self
+        } else {
+            presentationBackground(.ultraThinMaterial)
+        }
+    }
+}
 
 @MainActor
 private struct PhotoInfoSheet: View {
@@ -307,6 +338,7 @@ private struct PhotoInfoSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var width: Int {
         switch selection {
@@ -332,6 +364,11 @@ private struct PhotoInfoSheet: View {
         }
     }
 
+    private var websiteState: ContentStatusFilter? {
+        guard case .website(let photo) = selection else { return nil }
+        return library.stateOfPhoto(photo.id)
+    }
+
     private var statusTitle: String {
         switch selection {
         case .website(let photo): return library.stateOfPhoto(photo.id).title
@@ -339,11 +376,13 @@ private struct PhotoInfoSheet: View {
         }
     }
 
-    private var isPublished: Bool {
-        if case .website(let photo) = selection {
-            return library.stateOfPhoto(photo.id) == .published
-        }
-        return false
+    private var isInFlight: Bool {
+        guard case .website(let photo) = selection else { return false }
+        return pending.isInFlight(contentKey: "photo:" + photo.id)
+    }
+
+    private var publishFraction: Double {
+        pending.publishProgress?.fraction ?? 0.2
     }
 
     private var pendingLabel: String? {
@@ -354,6 +393,21 @@ private struct PhotoInfoSheet: View {
         case .unpublishPhoto: return "待下架"
         case .deletePhoto: return "待删除"
         default: return nil
+        }
+    }
+
+    private var syncStatusText: String {
+        if isInFlight {
+            return "推送中 \(Int((publishFraction * 100).rounded()))%"
+        }
+        if let pendingLabel {
+            return pendingLabel
+        }
+        switch selection {
+        case .website(let photo):
+            return library.stateOfPhoto(photo.id) == .published ? "已同步" : "仅本地保存"
+        case .local:
+            return "未导入内容库"
         }
     }
 
@@ -396,240 +450,404 @@ private struct PhotoInfoSheet: View {
         }
     }
 
+    private var groupedSurfaceFill: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+    }
+
+    private var groupedSurfaceStroke: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+    }
+
+    private var destructiveInk: Color {
+        colorScheme == .dark ? Color.actionDestructiveOnDark : Color.actionDestructive
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    headerSummary
-                    specsCard
-                    metadataCard
-                    actionsCard
-                }
-                .padding(.horizontal, AppPageLayout.horizontalInset)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                drawerHeader
+                quickActionPills
+                parametersSection
+                sourceSection
             }
-            .appPageBackground()
-            .appNavigationTitle("照片信息")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        ToolbarActionIcon("完成", systemImage: "xmark")
+            .padding(.horizontal, 20)
+            .padding(.top, 22)
+            .padding(.bottom, 28)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selection.id)
+        }
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("photo-info-drawer")
+    }
+
+    // MARK: - Drawer Header
+
+    private var drawerHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(selection.title.isEmpty ? "未命名照片" : selection.title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 6) {
+                    if let formattedDate {
+                        Text(formattedDate)
+                        Text("·")
+                            .foregroundStyle(.tertiary)
                     }
-                    .accessibilityLabel("完成")
+                    Text("\(width) × \(height)")
                 }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            closeDrawerButton
+        }
+    }
+
+    @ViewBuilder
+    private var closeDrawerButton: some View {
+        if #available(iOS 26, *) {
+            Button {
+                Haptics.light()
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("完成")
+            .accessibilityIdentifier("photo-info-done")
+        } else {
+            Button {
+                Haptics.light()
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 32, height: 32)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), in: Circle())
+            }
+            .buttonStyle(CollectionPressStyle())
+            .accessibilityLabel("完成")
+            .accessibilityIdentifier("photo-info-done")
+        }
+    }
+
+    // MARK: - Compact Monochrome Quick Action Pills
+
+    @ViewBuilder
+    private var quickActionPills: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            pillGroupContainer {
+                switch selection {
+                case .website(let photo):
+                    let state = library.stateOfPhoto(photo.id)
+                    if state == .deleted {
+                        drawerActionPill(
+                            title: "恢复",
+                            systemImage: "arrow.uturn.backward",
+                            style: .prominent,
+                            disabled: false
+                        ) {
+                            onRestore(photo)
+                        }
+                        drawerActionPill(
+                            title: "彻底删除",
+                            systemImage: "trash.slash",
+                            style: .destructive,
+                            disabled: false
+                        ) {
+                            onRequestPurge(photo)
+                        }
+                    } else if state == .published {
+                        drawerActionPill(
+                            title: "下架",
+                            systemImage: "arrow.down.circle",
+                            style: .secondary,
+                            disabled: !canPublish
+                        ) {
+                            onSetState(photo, .unpublished)
+                        }
+                        drawerActionPill(
+                            title: "移到回收站",
+                            systemImage: "trash",
+                            style: .destructive,
+                            disabled: !canPublish
+                        ) {
+                            onRequestDelete(photo)
+                        }
+                    } else {
+                        drawerActionPill(
+                            title: "发表",
+                            systemImage: "arrow.up.circle",
+                            style: .prominent,
+                            disabled: !canPublish
+                        ) {
+                            onSetState(photo, .published)
+                        }
+                        drawerActionPill(
+                            title: "移到回收站",
+                            systemImage: "trash",
+                            style: .destructive,
+                            disabled: false
+                        ) {
+                            onRequestDelete(photo)
+                        }
+                    }
+                case .local(let draft):
+                    drawerActionPill(
+                        title: "保存到未发表",
+                        systemImage: "tray.and.arrow.down",
+                        style: .prominent,
+                        disabled: usesFixture
+                    ) {
+                        onImportDraft(draft)
+                    }
+                }
+            }
+
+            if case .website(let photo) = selection,
+               !canPublish,
+               library.stateOfPhoto(photo.id) != .deleted {
+                Text("登录 GitHub 后可发表与下架")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
             }
         }
     }
 
-    private var headerSummary: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(selection.title.isEmpty ? "未命名照片" : selection.title)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder
+    private func pillGroupContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) { content() }
+            }
+        } else {
+            HStack(spacing: 10) { content() }
+        }
+    }
 
-            HStack(spacing: 8) {
-                Text(statusTitle)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isPublished ? Color.adaptiveOnAccent(colorScheme) : Color.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+    private enum DrawerPillStyle {
+        case prominent
+        case secondary
+        case destructive
+    }
+
+    @ViewBuilder
+    private func drawerActionPill(
+        title: String,
+        systemImage: String,
+        style: DrawerPillStyle,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let role: ButtonRole? = style == .destructive ? .destructive : nil
+        let label = Label(title, systemImage: systemImage)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 30)
+
+        if #available(iOS 26, *) {
+            switch style {
+            case .prominent:
+                Button(role: role, action: action) { label }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(Color.adaptiveAccent(colorScheme))
+                    .foregroundStyle(disabled ? Color.secondary : Color.adaptiveOnAccent(colorScheme))
+                    .disabled(disabled)
+            case .secondary:
+                Button(role: role, action: action) { label }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(disabled ? Color.secondary : Color.primary)
+                    .disabled(disabled)
+            case .destructive:
+                Button(role: role, action: action) { label }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(disabled ? Color.secondary : destructiveInk)
+                    .disabled(disabled)
+            }
+        } else {
+            Button(role: role, action: action) {
+                label
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(
+                        disabled
+                            ? Color.secondary
+                            : style == .prominent
+                                ? Color.adaptiveOnAccent(colorScheme)
+                                : (style == .destructive ? destructiveInk : Color.primary)
+                    )
                     .background(
-                        isPublished
+                        style == .prominent && !disabled
                             ? Color.adaptiveAccent(colorScheme)
-                            : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07),
+                            : groupedSurfaceFill,
                         in: Capsule()
                     )
-
-                if let pendingLabel {
-                    Text(pendingLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                            in: Capsule()
-                        )
-                }
-
-                Spacer(minLength: 0)
+                    .overlay {
+                        if style != .prominent || disabled {
+                            Capsule().strokeBorder(groupedSurfaceStroke, lineWidth: 0.6)
+                        }
+                    }
             }
+            .buttonStyle(CollectionPressStyle())
+            .disabled(disabled)
         }
     }
 
-    private var specsCard: some View {
-        HStack(spacing: 0) {
-            specCell(label: "分辨率", value: "\(width) × \(height)")
-            specDivider
-            specCell(label: "像素", value: megapixelsText)
-            specDivider
-            specCell(label: "比例", value: aspectRatioText)
-        }
-        .padding(.vertical, 14)
-        .collectionSurface(radius: 16)
-    }
+    // MARK: - Grouped Photo Parameters Section
 
-    private func specCell(label: String, value: String) -> some View {
-        VStack(spacing: 4) {
-            Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(label)
-                .font(.caption2)
+    private var parametersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("照片参数")
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-    }
+                .padding(.leading, 4)
 
-    private var specDivider: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
-            .frame(width: 0.5, height: 28)
-    }
-
-    private var metadataCard: some View {
-        VStack(spacing: 0) {
-            if let formattedDate {
-                infoRow(label: "日期", value: formattedDate)
+            VStack(spacing: 0) {
+                parameterRow(label: "分辨率", value: "\(width) × \(height)")
                 rowDivider
+                parameterRow(label: "像素", value: megapixelsText)
+                rowDivider
+                parameterRow(label: "宽高比", value: aspectRatioText)
+                rowDivider
+                parameterRow(label: "日期", value: formattedDate ?? "未记录")
+                rowDivider
+                statusRow
+                rowDivider
+                syncRow
             }
-            infoRow(label: "标识", value: sourceDescription, monospaced: true)
+            .background(
+                groupedSurfaceFill,
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(groupedSurfaceStroke, lineWidth: 0.5)
+            }
         }
-        .collectionSurface(radius: 16)
     }
 
-    private func infoRow(label: String, value: String, monospaced: Bool = false) -> some View {
+    private func parameterRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Text(value)
-                .font(monospaced ? .caption.monospaced() : .subheadline.weight(.medium))
+                .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(2)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.vertical, 12)
     }
 
-    private var rowDivider: some View {
-        Divider()
-            .padding(.leading, 16)
+    private var statusRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("状态")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
+                statusIndicatorDot
+                Text(statusTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder
-    private var actionsCard: some View {
-        switch selection {
-        case .website(let photo):
-            let state = library.stateOfPhoto(photo.id)
-            VStack(spacing: 10) {
-                if state == .deleted {
-                    primaryActionButton("恢复到未发表", systemImage: "arrow.uturn.backward") {
-                        onRestore(photo)
-                    }
-                    destructiveActionButton("彻底删除", systemImage: "trash.slash") {
-                        onRequestPurge(photo)
-                    }
-                } else {
-                    if state == .published {
-                        secondaryActionButton("下架到未发表", systemImage: "arrow.down.circle", disabled: !canPublish) {
-                            onSetState(photo, .unpublished)
-                        }
-                    } else {
-                        primaryActionButton("发表到网站", systemImage: "arrow.up.circle", disabled: !canPublish) {
-                            onSetState(photo, .published)
-                        }
-                    }
+    private var statusIndicatorDot: some View {
+        if websiteState == .published {
+            Circle()
+                .fill(Color.adaptiveAccent(colorScheme))
+                .frame(width: 6.5, height: 6.5)
+        } else if websiteState == .deleted {
+            Circle()
+                .fill(destructiveInk)
+                .frame(width: 6.5, height: 6.5)
+        } else {
+            Circle()
+                .strokeBorder(Color.secondary, lineWidth: 1.3)
+                .frame(width: 6.5, height: 6.5)
+        }
+    }
 
-                    destructiveActionButton(
-                        "移到回收站",
-                        systemImage: "trash",
-                        disabled: state == .published && !canPublish
-                    ) {
-                        onRequestDelete(photo)
-                    }
-
-                    if !canPublish {
-                        Text("登录 GitHub 后可发表与下架")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 2)
-                    }
+    private var syncRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("同步进度")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
+                if isInFlight {
+                    RingProgressView(progress: publishFraction, state: .active, size: 15)
                 }
+                Text(syncStatusText)
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(isInFlight || pendingLabel != nil ? Color.primary : Color.secondary)
             }
-        case .local(let draft):
-            primaryActionButton("保存到未发表", systemImage: "tray.and.arrow.down", disabled: usesFixture) {
-                onImportDraft(draft)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var sourceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("文件来源")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("标识")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(sourceDescription)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(
+                groupedSurfaceFill,
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(groupedSurfaceStroke, lineWidth: 0.5)
             }
         }
     }
 
-    private func primaryActionButton(
-        _ title: String,
-        systemImage: String,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(disabled ? Color.secondary : Color.adaptiveOnAccent(colorScheme))
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .background(
-                    disabled
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)
-                        : Color.adaptiveAccent(colorScheme),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-        }
-        .buttonStyle(CollectionPressStyle())
-        .disabled(disabled)
-    }
-
-    private func secondaryActionButton(
-        _ title: String,
-        systemImage: String,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(disabled ? Color.secondary : Color.primary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .collectionSurface(radius: 14)
-        }
-        .buttonStyle(CollectionPressStyle())
-        .disabled(disabled)
-    }
-
-    private func destructiveActionButton(
-        _ title: String,
-        systemImage: String,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(role: .destructive, action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(disabled ? Color.secondary : Color.red)
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .collectionSurface(radius: 14)
-        }
-        .buttonStyle(CollectionPressStyle())
-        .disabled(disabled)
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07))
+            .frame(height: 0.5)
+            .padding(.leading, 16)
     }
 
     private func gcd(_ a: Int, _ b: Int) -> Int {

@@ -6,33 +6,66 @@ import UIKit
 struct MarkdownBlocks: View {
     private let blocks: [MarkdownBlock]
     private let baseURL: URL
+    private let zoomNamespace: Namespace.ID?
+    private let onSelectImage: ((String) -> Void)?
     @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeFigure: ArticleFigureSelection?
+    @State private var activeFigureSourceID: String?
+    @Namespace private var fallbackZoom
 
-    init(_ markdown: String, baseURL: URL = GitHubRepository.websiteURL) {
+    init(
+        _ markdown: String,
+        baseURL: URL = GitHubRepository.websiteURL,
+        zoomNamespace: Namespace.ID? = nil,
+        onSelectImage: ((String) -> Void)? = nil
+    ) {
         self.blocks = MarkdownBlock.parse(markdown)
         self.baseURL = baseURL
+        self.zoomNamespace = zoomNamespace
+        self.onSelectImage = onSelectImage
     }
 
-    init(blocks: [MarkdownBlock], baseURL: URL = GitHubRepository.websiteURL) {
+    init(
+        blocks: [MarkdownBlock],
+        baseURL: URL = GitHubRepository.websiteURL,
+        zoomNamespace: Namespace.ID? = nil,
+        onSelectImage: ((String) -> Void)? = nil
+    ) {
         self.blocks = blocks
         self.baseURL = baseURL
+        self.zoomNamespace = zoomNamespace
+        self.onSelectImage = onSelectImage
+    }
+
+    static func imageURL(_ path: String, relativeTo baseURL: URL) -> URL? {
+        if path.hasPrefix("file://"), let local = URL(string: path), local.isFileURL {
+            return local
+        }
+        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
+              ["https", "http"].contains(url.scheme ?? "") else { return nil }
+        return WebsiteMedia.currentURL(url)
+    }
+
+    static func mediaItems(in blocks: [MarkdownBlock], baseURL: URL) -> [MediaViewerItem] {
+        blocks.compactMap { block in
+            guard case let .image(_, source, link) = block.kind,
+                  link == nil,
+                  let url = imageURL(source, relativeTo: baseURL),
+                  url.pathExtension.lowercased() != "svg" else { return nil }
+            return MediaViewerItem(id: "md-img-\(block.id)", url: url)
+        }
     }
 
     private struct ArticleFigureSelection: Identifiable {
         let id = UUID()
         let initialIndex: Int
+        let sourceID: String
     }
 
     private var galleryItems: [MediaViewerItem] {
-        blocks.compactMap { block in
-            guard case let .image(_, source, link) = block.kind,
-                  link == nil,
-                  let url = imageURL(source),
-                  url.pathExtension.lowercased() != "svg" else { return nil }
-            return MediaViewerItem(id: "md-img-\(block.id)", url: url)
-        }
+        Self.mediaItems(in: blocks, baseURL: baseURL)
     }
 
     private var bodyInk: Color {
@@ -50,8 +83,22 @@ struct MarkdownBlocks: View {
         }
         .textSelection(.enabled)
         .tint(Color.adaptiveAccent(colorScheme))
-        .fullScreenCover(item: $activeFigure) { selection in
-            MediaViewer(items: galleryItems, initialIndex: selection.initialIndex)
+        .fullScreenCover(item: $activeFigure, onDismiss: { activeFigureSourceID = nil }) { selection in
+            let items = galleryItems
+            MediaViewer(
+                items: items,
+                initialIndex: selection.initialIndex,
+                onIndexChange: { newIndex in
+                    if items.indices.contains(newIndex) {
+                        activeFigureSourceID = items[newIndex].id
+                    }
+                }
+            )
+            .collectionZoomDestination(
+                id: activeFigureSourceID ?? selection.sourceID,
+                namespace: zoomNamespace ?? fallbackZoom,
+                enabled: !reduceMotion
+            )
         }
     }
 
@@ -211,15 +258,22 @@ struct MarkdownBlocks: View {
                 } else if url.pathExtension.lowercased() == "svg" {
                     markdownImage(url: url, alt: alt)
                 } else {
+                    let itemID = "md-img-\(blockID)"
                     Button {
                         Haptics.light()
-                        let itemID = "md-img-\(blockID)"
-                        let index = galleryItems.firstIndex { $0.id == itemID } ?? 0
-                        activeFigure = ArticleFigureSelection(initialIndex: index)
+                        if let onSelectImage {
+                            onSelectImage(itemID)
+                        } else {
+                            let index = galleryItems.firstIndex { $0.id == itemID } ?? 0
+                            activeFigureSourceID = itemID
+                            activeFigure = ArticleFigureSelection(initialIndex: index, sourceID: itemID)
+                        }
                     } label: {
                         markdownImage(url: url, alt: alt)
+                            .collectionZoomSource(id: itemID, namespace: zoomNamespace ?? fallbackZoom)
                     }
                     .buttonStyle(CollectionPressStyle())
+                    .accessibilityIdentifier("markdown-image-\(blockID)")
                 }
 
                 if showsCaption {
@@ -335,12 +389,7 @@ struct MarkdownBlocks: View {
     }
 
     private func imageURL(_ path: String) -> URL? {
-        if path.hasPrefix("file://"), let local = URL(string: path), local.isFileURL {
-            return local
-        }
-        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
-              ["https", "http"].contains(url.scheme ?? "") else { return nil }
-        return WebsiteMedia.currentURL(url)
+        Self.imageURL(path, relativeTo: baseURL)
     }
 
     private func markdownImage(url: URL, alt: String) -> some View {
@@ -354,7 +403,7 @@ struct MarkdownBlocks: View {
                     LocalPhotoImage(url: local, contentMode: .fit, maximumPixelSize: 1_600)
                 }
             } else {
-                remoteMarkdownImage(url: url)
+                CachedMarkdownImage(url: url)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: 600)
@@ -370,20 +419,81 @@ struct MarkdownBlocks: View {
             color: colorScheme == .dark ? .clear : Color.black.opacity(0.05),
             radius: 12, y: 4
         )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityLabel(alt.isEmpty ? "文章图片" : alt)
         .accessibilityHint("轻点在应用内全屏查看")
     }
+}
 
-    private func remoteMarkdownImage(url: URL) -> some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case let .success(image):
-                image.resizable().scaledToFit()
-            case .failure:
-                Label("图片暂时无法加载", systemImage: "photo")
-                    .font(.callout).foregroundStyle(.secondary).padding(24)
-            default:
-                ProgressView().frame(maxWidth: .infinity).frame(height: 180)
+@MainActor
+private struct CachedMarkdownImage: View {
+    let url: URL
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var loadedImage: UIImage?
+    @State private var loadedURL: URL?
+    @State private var failed = false
+
+    init(url: URL) {
+        self.url = url
+        let resolved = WebsiteMedia.currentURL(url)
+        let cached = RemoteImageCache.shared.anyCachedImage(for: resolved, preferredPixelSize: 1_600)
+        _loadedImage = State(initialValue: cached)
+        _loadedURL = State(initialValue: cached != nil ? resolved : nil)
+    }
+
+    var body: some View {
+        Group {
+            if let loadedImage {
+                Image(uiImage: loadedImage)
+                    .resizable()
+                    .scaledToFit()
+            } else if failed {
+                VStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .font(.title3)
+                    Text("图片暂时无法加载")
+                        .font(.callout)
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 160)
+                .background(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035))
+            } else {
+                Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 180)
+                    .overlay { ProgressView() }
+            }
+        }
+        .task(id: WebsiteMedia.currentURL(url)) {
+            let resolved = WebsiteMedia.currentURL(url)
+            if let exact = RemoteImageCache.shared.image(for: resolved, maximumPixelSize: 1_600) {
+                loadedImage = exact
+                loadedURL = resolved
+                failed = false
+                return
+            }
+            if loadedURL != resolved {
+                let warm = RemoteImageCache.shared.anyCachedImage(for: resolved, preferredPixelSize: 1_600)
+                loadedImage = warm
+                loadedURL = warm != nil ? resolved : nil
+            }
+            failed = false
+            do {
+                let decoded = try await RemoteImageCache.shared.loadImage(from: resolved, maximumPixelSize: 1_600)
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    loadedImage = decoded
+                    loadedURL = resolved
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                if loadedImage == nil {
+                    failed = true
+                }
             }
         }
     }

@@ -1040,9 +1040,16 @@ struct BlogEditorSheet: View {
         return !trimmed.isEmpty && trimmed.lowercased() != BlogPost.defaultImageSource
     }
 
+    private var resolvedCategoryName: String {
+        let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Notes" : trimmed
+    }
+
     private var suggestedCategories: [String] {
         let base = ["Notes", "Linux", "Game", "Math", "Projects", "Tools"]
-        return Array(Set(base + existingCategories)).sorted()
+        let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seed = existingCategories + base + (trimmed.isEmpty ? [] : [trimmed])
+        return BlogCategoryRegistry.mergedCategories(with: seed)
     }
 
     private var previewPost: BlogPost {
@@ -1052,7 +1059,7 @@ struct BlogEditorSheet: View {
             "pubDate": ContentDate.string(date),
             "description": description,
             "author": author.isEmpty ? "skqfly" : author,
-            "category": category.isEmpty ? "Notes" : category,
+            "category": resolvedCategoryName,
             "image.url": coverSource.isEmpty ? BlogPost.defaultImageSource : coverSource,
             "image.alt": coverAlt
         ]
@@ -1197,7 +1204,7 @@ struct BlogEditorSheet: View {
                         title: title,
                         bodyText: bodyText,
                         estimatedReadingMinutes: previewPost.estimatedReadingMinutes,
-                        suggestedCategories: suggestedCategories,
+                        existingCategories: suggestedCategories,
                         existingTags: existingTags,
                         sitePhotos: library.photos(in: .published),
                         isImportingCover: busy,
@@ -1344,7 +1351,7 @@ struct BlogEditorSheet: View {
                         }
 
                         metadataDot
-                        Text(category.isEmpty ? "Notes" : category)
+                        Text(resolvedCategoryName)
 
                         metadataDot
                         Text(ContentDate.string(date))
@@ -1383,7 +1390,7 @@ struct BlogEditorSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("blog-editor-metadata-strip")
-        .accessibilityLabel("文章信息，\(publishState == .published ? "已发表" : "未发表")，分类 \(category.isEmpty ? "Notes" : category)")
+        .accessibilityLabel("文章信息，\(publishState == .published ? "已发表" : "未发表")，分类 \(resolvedCategoryName)")
         .accessibilityHint("轻点编辑状态、分类、日期、标签、摘要与封面")
     }
 
@@ -1823,12 +1830,13 @@ struct BlogEditorSheet: View {
 
     private func saveArticle() {
         Haptics.medium()
+        let trimmedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let saved = try library.saveBlog(
                 title: title,
                 slug: slug,
                 date: date,
-                category: category,
+                category: trimmedCategory,
                 tags: tags,
                 author: author,
                 description: description,
@@ -1838,6 +1846,9 @@ struct BlogEditorSheet: View {
                 editing: post,
                 targetState: publishState
             )
+            if !trimmedCategory.isEmpty {
+                BlogCategoryRegistry.add(trimmedCategory)
+            }
             autosaveTask?.cancel()
             BlogDraftRecoveryStore.remove(for: recoverySlot)
             onSaved(saved, publishState)
@@ -1919,6 +1930,16 @@ private struct BlogArticlePreviewSheet: View {
 
 // MARK: - Native Inset-Grouped Article Metadata Inspector Sheet
 
+private struct CompactChipLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+                .font(.system(size: 10.5, weight: .bold))
+            configuration.title
+        }
+    }
+}
+
 @MainActor
 private struct BlogArticleInfoSheet: View {
     @Binding var publishState: ContentStatusFilter
@@ -1936,7 +1957,7 @@ private struct BlogArticleInfoSheet: View {
     let title: String
     let bodyText: String
     let estimatedReadingMinutes: Int
-    let suggestedCategories: [String]
+    let existingCategories: [String]
     let existingTags: [String]
     let sitePhotos: [WebsitePhoto]
     let isImportingCover: Bool
@@ -1946,6 +1967,9 @@ private struct BlogArticleInfoSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
 
+    @State private var availableCategories: [String]
+    @State private var showingNewCategoryAlert = false
+    @State private var newCategoryDraft = ""
     @State private var newTagInput = ""
     @State private var showsSitePhotoPicker = false
     @State private var viewingCover = false
@@ -1953,8 +1977,68 @@ private struct BlogArticleInfoSheet: View {
     @State private var activeAIRequest: AIWritingRequest?
     @State private var showsAISettings = false
 
+    init(
+        publishState: Binding<ContentStatusFilter>,
+        category: Binding<String>,
+        date: Binding<Date>,
+        slug: Binding<String>,
+        description: Binding<String>,
+        tags: Binding<[String]>,
+        coverSource: Binding<String>,
+        coverAlt: Binding<String>,
+        coverPickerItem: Binding<PhotosPickerItem?>,
+        selectedTemplateID: Binding<String?>,
+        isNewArticle: Bool,
+        title: String,
+        bodyText: String,
+        estimatedReadingMinutes: Int,
+        existingCategories: [String],
+        existingTags: [String],
+        sitePhotos: [WebsitePhoto],
+        isImportingCover: Bool,
+        onApplyTemplate: @escaping (BlogMarkdownTemplate, Bool) -> Void
+    ) {
+        self._publishState = publishState
+        self._category = category
+        self._date = date
+        self._slug = slug
+        self._description = description
+        self._tags = tags
+        self._coverSource = coverSource
+        self._coverAlt = coverAlt
+        self._coverPickerItem = coverPickerItem
+        self._selectedTemplateID = selectedTemplateID
+        self.isNewArticle = isNewArticle
+        self.title = title
+        self.bodyText = bodyText
+        self.estimatedReadingMinutes = estimatedReadingMinutes
+        self.existingCategories = existingCategories
+        self.existingTags = existingTags
+        self.sitePhotos = sitePhotos
+        self.isImportingCover = isImportingCover
+        self.onApplyTemplate = onApplyTemplate
+
+        let initialCategory = category.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seedCategories = existingCategories + (initialCategory.isEmpty ? [] : [initialCategory])
+        self._availableCategories = State(
+            initialValue: BlogCategoryRegistry.mergedCategories(with: seedCategories)
+        )
+    }
+
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
     private var onAccent: Color { Color.adaptiveOnAccent(colorScheme) }
+
+    private var trimmedCategory: String {
+        category.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isInlineCategoryNew: Bool {
+        let trimmed = trimmedCategory
+        guard !trimmed.isEmpty else { return false }
+        return !availableCategories.contains {
+            $0.caseInsensitiveCompare(trimmed) == .orderedSame
+        }
+    }
 
     private var hasBody: Bool {
         !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2001,6 +2085,7 @@ private struct BlogArticleInfoSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
+                        commitInlineCategoryIfNeeded(playHaptics: false)
                         appendTagInput()
                         Haptics.light()
                         dismiss()
@@ -2010,7 +2095,11 @@ private struct BlogArticleInfoSheet: View {
                     .accessibilityIdentifier("blog-info-done")
                 }
             }
+            .onAppear {
+                refreshAvailableCategories()
+            }
             .onDisappear {
+                commitInlineCategoryIfNeeded(playHaptics: false)
                 appendTagInput()
             }
             .sheet(isPresented: $showsSitePhotoPicker) {
@@ -2057,6 +2146,20 @@ private struct BlogArticleInfoSheet: View {
                 }
                 Button("取消", role: .cancel) { pendingTemplate = nil }
             }
+            .alert("新建分类", isPresented: $showingNewCategoryAlert) {
+                TextField("输入分类名称，如 随笔 / Swift", text: $newCategoryDraft)
+                Button("取消", role: .cancel) {
+                    newCategoryDraft = ""
+                }
+                Button("添加") {
+                    let draft = newCategoryDraft
+                    newCategoryDraft = ""
+                    commitCategory(draft, playHaptics: true)
+                }
+                .disabled(newCategoryDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: {
+                Text("新建分类将自动保存，供后续文章与筛选复用。")
+            }
         }
     }
 
@@ -2073,35 +2176,7 @@ private struct BlogArticleInfoSheet: View {
 
             DatePicker("发布日期", selection: $date, displayedComponents: .date)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("分类")
-                    Spacer(minLength: 12)
-                    TextField("输入或选择分类", text: $category)
-                        .multilineTextAlignment(.trailing)
-                        .foregroundStyle(.secondary)
-                }
-
-                EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
-                    ForEach(suggestedCategories, id: \.self) { item in
-                        let active = category == item
-                        Button(item) {
-                            Haptics.selection()
-                            category = item
-                        }
-                        .font(.caption.weight(active ? .semibold : .medium))
-                        .foregroundStyle(active ? onAccent : .primary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background(
-                            active ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                            in: Capsule()
-                        )
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(.vertical, 4)
+            categoryRow
 
             if isNewArticle {
                 HStack {
@@ -2128,6 +2203,113 @@ private struct BlogArticleInfoSheet: View {
                  ? "保存后将加入发布队列，可在首页一键推送至线上网站。"
                  : "保存为本地未发表草稿，随时可在博客列表继续编辑或上架。")
         }
+    }
+
+    private var categoryRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("分类")
+                    .foregroundStyle(.primary)
+                    .fixedSize()
+
+                TextField("输入或选择分类", text: $category)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(.primary)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        commitInlineCategoryIfNeeded(playHaptics: true)
+                    }
+                    .accessibilityIdentifier("blog-editor-category-field")
+
+                if isInlineCategoryNew {
+                    Button("添加") {
+                        commitInlineCategoryIfNeeded(playHaptics: true)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(onAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(accent, in: Capsule())
+                    .fixedSize()
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("blog-editor-category-inline-add")
+                } else if !trimmedCategory.isEmpty {
+                    Button {
+                        Haptics.selection()
+                        category = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除分类")
+                    .accessibilityIdentifier("blog-editor-category-clear")
+                }
+            }
+
+            EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
+                ForEach(availableCategories, id: \.self) { item in
+                    let active = !trimmedCategory.isEmpty
+                        && trimmedCategory.caseInsensitiveCompare(item) == .orderedSame
+                    categoryChip(item, isSelected: active)
+                }
+
+                addCategoryChip
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func categoryChip(_ item: String, isSelected: Bool) -> some View {
+        Button {
+            Haptics.selection()
+            category = isSelected ? "" : item
+        } label: {
+            Text(item)
+                .font(.caption.weight(isSelected ? .semibold : .medium))
+                .lineLimit(1)
+                .foregroundStyle(isSelected ? onAccent : .primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5.5)
+                .background(
+                    isSelected ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityHint(isSelected ? "再次轻点清除分类" : "轻点选择此分类")
+    }
+
+    private var addCategoryChip: some View {
+        Button {
+            Haptics.light()
+            newCategoryDraft = ""
+            showingNewCategoryAlert = true
+        } label: {
+            Label("新建分类", systemImage: "plus")
+                .labelStyle(CompactChipLabelStyle())
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(accent)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5.5)
+                .background(
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.025))
+                )
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            accent.opacity(colorScheme == .dark ? 0.42 : 0.34),
+                            style: StrokeStyle(lineWidth: 1, dash: [3.5, 2.5])
+                        )
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("blog-editor-add-category")
+        .accessibilityLabel("新建分类")
     }
 
     private var summarySection: some View {
@@ -2377,6 +2559,56 @@ private struct BlogArticleInfoSheet: View {
     }
 
     // MARK: - Inspector Helpers
+
+    private func refreshAvailableCategories(including extra: String? = nil) {
+        var seed = existingCategories
+        let current = trimmedCategory
+        if !current.isEmpty {
+            seed.append(current)
+        }
+        if let extra {
+            let cleaned = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                seed.append(cleaned)
+            }
+        }
+        availableCategories = BlogCategoryRegistry.mergedCategories(with: seed)
+    }
+
+    private func commitCategory(_ rawName: String, playHaptics: Bool) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let existingMatch = availableCategories.first {
+            $0.caseInsensitiveCompare(trimmed) == .orderedSame
+        }
+        let persisted = BlogCategoryRegistry.add(existingMatch ?? trimmed)
+        let target = persisted ?? existingMatch ?? trimmed
+
+        refreshAvailableCategories(including: target)
+        let canonical = availableCategories.first {
+            $0.caseInsensitiveCompare(target) == .orderedSame
+        } ?? target
+        category = canonical
+        if playHaptics {
+            Haptics.selection()
+        }
+    }
+
+    private func commitInlineCategoryIfNeeded(playHaptics: Bool) {
+        let trimmed = trimmedCategory
+        guard !trimmed.isEmpty else { return }
+        if isInlineCategoryNew {
+            commitCategory(trimmed, playHaptics: playHaptics)
+        } else if let canonical = availableCategories.first(where: {
+            $0.caseInsensitiveCompare(trimmed) == .orderedSame
+        }), category != canonical {
+            category = canonical
+            if playHaptics {
+                Haptics.selection()
+            }
+        }
+    }
 
     private func appendTagInput() {
         let parsed = BlogPost.parseTags(newTagInput)

@@ -389,10 +389,13 @@ struct BlogDetailScreen: View {
         }
         .sheet(isPresented: $showingEditor) {
             if let library {
+                let mergedCategories = BlogCategoryRegistry.mergedCategories(
+                    with: existingCategories + library.visibleBlogs().compactMap(\.category)
+                )
                 BlogEditorSheet(
                     post: active,
                     library: library,
-                    existingCategories: existingCategories,
+                    existingCategories: mergedCategories,
                     existingTags: existingTags,
                     defaultAuthor: defaultAuthor
                 ) { _, state in

@@ -163,9 +163,20 @@ final class TimelineFlowTests: XCTestCase {
         add(screenshot)
     }
 
-    func testCollectionNavigationWalkthrough() {
+    func testSignedOutShowsEmptyGate() {
         app.terminate()
         app.launchArguments = ["--tab", "home", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let loginButton = app.buttons["signed-out-login-button"].firstMatch
+        XCTAssertTrue(loginButton.waitForExistence(timeout: 10), "Unauthenticated launch must display the signed-out login gate.")
+        XCTAssertFalse(app.buttons["home-quick-talk"].exists, "Signed-out Home must hide quick create and repository content.")
+        XCTAssertFalse(app.buttons["home-latest-blog"].exists, "Signed-out Home must not render bundled blog content.")
+        capture("Signed out gate")
+    }
+
+    func testCollectionNavigationWalkthrough() {
+        app.terminate()
+        app.launchArguments = ["--tab", "home", "--uitest-signed-in", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(app.buttons["home-quick-talk"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["home-studio-button"].exists)

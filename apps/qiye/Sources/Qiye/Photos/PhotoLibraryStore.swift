@@ -24,6 +24,7 @@ final class PhotoLibraryStore {
     @ObservationIgnored private let storage: PhotoFileStorage
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let session: URLSession
+    @ObservationIgnored private let repository: GitHubRepository?
     @ObservationIgnored private var bundledPhotos: [String: WebsitePhoto] = [:]
     private var remoteError: String?
     private var storageError: String?
@@ -31,8 +32,8 @@ final class PhotoLibraryStore {
     private var hasRequestedRefresh = false
     @ObservationIgnored private var snapshotRevision = 0
 
-    /// Reads bundled photos and existing drafts immediately; performs no network request.
-    init(bundle: Bundle = .main, directory: URL? = nil, session: URLSession = .shared) {
+    /// Reads bundled photos (only in demo/UITest mode) and existing drafts immediately; performs no network request.
+    init(bundle: Bundle = .main, directory: URL? = nil, session: URLSession = .shared, repository: GitHubRepository? = nil) {
         let usesFixture = ProcessInfo.processInfo.arguments.contains("--uitest-long-photo")
         let localDirectory: URL
         if usesFixture {
@@ -44,14 +45,17 @@ final class PhotoLibraryStore {
         self.directory = localDirectory
         self.storage = PhotoFileStorage(directory: localDirectory)
         self.session = session
-        do {
-            guard let url = bundle.url(forResource: "photo-library", withExtension: "json") else {
-                throw CocoaError(.fileNoSuchFile)
+        self.repository = repository
+        if AppLaunchMode.allowsDemoContent {
+            do {
+                guard let url = bundle.url(forResource: "photo-library", withExtension: "json") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                photos = try WebsitePhoto.decode(Data(contentsOf: url), relativeTo: Self.siteURL)
+                bundledPhotos = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+            } catch {
+                remoteError = "无法读取内置照片资料，请下拉刷新。\(error.localizedDescription)"
             }
-            photos = try WebsitePhoto.decode(Data(contentsOf: url), relativeTo: Self.siteURL)
-            bundledPhotos = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
-        } catch {
-            remoteError = "无法读取内置照片资料，请下拉刷新。\(error.localizedDescription)"
         }
         if usesFixture {
             #if DEBUG
@@ -88,6 +92,24 @@ final class PhotoLibraryStore {
         remoteError = nil
     }
 
+    func applySyncedPhotos(_ synced: [WebsitePhoto]) {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") else { return }
+        snapshotRevision += 1
+        photos = synced
+        hasRequestedRefresh = true
+        hasRemoteSnapshot = true
+        remoteError = nil
+    }
+
+    func clearRemote() {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") else { return }
+        snapshotRevision += 1
+        photos = []
+        hasRequestedRefresh = false
+        hasRemoteSnapshot = false
+        remoteError = nil
+    }
+
     /// A failed request leaves the bundled or last successful photo list visible.
     func refresh() async {
         guard !isLoading else { return }
@@ -96,7 +118,8 @@ final class PhotoLibraryStore {
         isLoading = true
         defer { isLoading = false }
         do {
-            let data = try await GitHubRepository(session: session).getRepositoryFile(path: "src/data/photo-library.json")
+            let repo = repository ?? GitHubRepository(session: session)
+            let data = try await repo.getRepositoryFile(path: "src/data/photo-library.json")
             guard revision == snapshotRevision else { return }
             photos = try WebsitePhoto.decode(data, relativeTo: Self.siteURL)
             hasRemoteSnapshot = true

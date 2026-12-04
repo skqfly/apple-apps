@@ -3,12 +3,14 @@ import SwiftUI
 import UIKit
 #endif
 
+@MainActor
 struct MarkdownBlocks: View {
     private let blocks: [MarkdownBlock]
     private let baseURL: URL
     private let zoomNamespace: Namespace.ID?
     private let onSelectImage: ((String) -> Void)?
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeFigure: ArticleFigureSelection?
@@ -318,8 +320,7 @@ struct MarkdownBlocks: View {
         }
 
         // Keep LaTeX commands intact rather than allowing Markdown escapes to alter them.
-        let pattern = #"(?<!\\)\$[^$\n]+\$|\\\([^\n]*?\\\)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return markdown(text) }
+        guard let regex = Self.inlineMathRegex else { return markdown(text) }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return markdown(text) }
@@ -388,15 +389,18 @@ struct MarkdownBlocks: View {
         }
     }
 
+    private static let inlineMathRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<!\\)\$[^$\n]+\$|\\\([^\n]*?\\\)"#
+    )
+
     private func imageURL(_ path: String) -> URL? {
         Self.imageURL(path, relativeTo: baseURL)
     }
 
     private func markdownImage(url: URL, alt: String) -> some View {
-        Group {
-            if url.isFileURL {
-                LocalPhotoImage(url: url, contentMode: .fit, maximumPixelSize: 1_600)
-            } else if let local = offlineWebsite?.imageURL(for: url) {
+        let local = url.isFileURL ? url : (localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url))
+        return Group {
+            if let local {
                 if local.pathExtension.lowercased() == "svg" {
                     DirectorySVG(url: local) { Color.clear }.frame(height: 180)
                 } else {

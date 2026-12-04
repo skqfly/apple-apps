@@ -61,6 +61,7 @@ final class BlogStore {
     init(repository: GitHubRepository) {
         self.repository = repository
         self.customCategories = BlogCategoryRegistry.customCategories()
+        guard AppLaunchMode.allowsDemoContent else { return }
         let bundle = Bundle.main
         if let index = bundle.url(forResource: "blog-index", withExtension: "json", subdirectory: "BlogSnapshot")
             ?? bundle.url(forResource: "blog-index", withExtension: "json"),
@@ -118,6 +119,22 @@ final class BlogStore {
         if authoritative { hasRemoteSnapshot = true }
         error = nil
         hasLoaded = true
+    }
+
+    func applySyncedPosts(_ synced: [BlogPost]) {
+        snapshotRevision += 1
+        posts = synced
+        hasRemoteSnapshot = true
+        error = nil
+        hasLoaded = true
+    }
+
+    func clear() {
+        snapshotRevision += 1
+        posts = []
+        hasRemoteSnapshot = false
+        error = nil
+        hasLoaded = false
     }
 
     func refresh() async {

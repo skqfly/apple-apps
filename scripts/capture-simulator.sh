@@ -35,13 +35,18 @@ for mode in light dark; do
     xcrun simctl ui "$simulator_id" appearance "$mode"
     for tab in home blog talks photos; do
         xcrun simctl terminate "$simulator_id" top.mmddskq.qiye || true
-        xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab "$tab" -appearance "$mode"
+        xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab "$tab" --uitest-signed-in -appearance "$mode"
         sleep 8
         xcrun simctl io "$simulator_id" screenshot "$output_dir/$tab-$mode.png"
     done
 done
+xcrun simctl ui "$simulator_id" appearance dark
 xcrun simctl terminate "$simulator_id" top.mmddskq.qiye || true
-xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab blog --article
+xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab home -appearance dark
+sleep 4
+xcrun simctl io "$simulator_id" screenshot "$output_dir/logged-out-dark.png"
+xcrun simctl terminate "$simulator_id" top.mmddskq.qiye || true
+xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab blog --article --uitest-signed-in
 sleep 6
 xcrun simctl io "$simulator_id" screenshot "$output_dir/article-dark.png"
 xcrun simctl terminate "$simulator_id" top.mmddskq.qiye || true
@@ -57,7 +62,7 @@ xcrun simctl terminate "$simulator_id" top.mmddskq.qiye || true
 # Native project and friend directories use the same bundled data as the website.
 for section in projects friends; do
     xcrun simctl terminate "$simulator_id" top.mmddskq.qiye || true
-    xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab home --"$section"
+    xcrun simctl launch "$simulator_id" top.mmddskq.qiye --tab home --"$section" --uitest-signed-in
     sleep 5
     xcrun simctl io "$simulator_id" screenshot "$output_dir/$section-dark.png"
 done

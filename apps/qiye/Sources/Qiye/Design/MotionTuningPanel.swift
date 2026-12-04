@@ -26,6 +26,7 @@ struct MotionTuningOverlay: View {
         let automatedFlags = [
             "--uitest-content",
             "--uitest-long-photo",
+            "--uitest-signed-in",
             "--tab",
             "--account",
             "--article",

@@ -24,6 +24,7 @@ struct MediaViewer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
     @Environment(\.usesCollectionZoom) private var usesCollectionZoom
 
     @State private var index: Int
@@ -104,9 +105,9 @@ struct MediaViewer: View {
     }
 
     private func offlineItem(_ item: MediaViewerItem) -> MediaViewerItem {
-        let preview = item.previewURL.map { offlineWebsite?.imageURL(for: $0) ?? WebsiteMedia.currentURL($0) }
-        let fallback = item.fallbackPreviewURL.map { offlineWebsite?.imageURL(for: $0) ?? WebsiteMedia.currentURL($0) }
-        let original = offlineWebsite?.imageURL(for: item.url) ?? WebsiteMedia.currentURL(item.url)
+        let preview = item.previewURL.map { localMediaResolver($0) ?? offlineWebsite?.imageURL(for: $0) ?? WebsiteMedia.currentURL($0) }
+        let fallback = item.fallbackPreviewURL.map { localMediaResolver($0) ?? offlineWebsite?.imageURL(for: $0) ?? WebsiteMedia.currentURL($0) }
+        let original = localMediaResolver(item.url) ?? offlineWebsite?.imageURL(for: item.url) ?? WebsiteMedia.currentURL(item.url)
         return MediaViewerItem(id: item.id, url: original, previewURL: preview, fallbackPreviewURL: fallback)
     }
 

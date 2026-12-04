@@ -173,3 +173,208 @@ struct PublishProgressBanner: View {
         }
     }
 }
+
+/// Multi-module GitHub repository pull progress card shown on Home and Backup screens.
+struct RepoSyncProgressCard: View {
+    let progress: OfflineSyncProgress
+    var errorMessage: String? = nil
+    var onRetry: (() -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var accent: Color { Color.adaptiveAccent(colorScheme) }
+    private var overallPercent: Int { Int((progress.overallFraction * 100).rounded()) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                RingProgressView(
+                    progress: progress.overallFraction,
+                    state: errorMessage != nil ? .failed : (progress.isFinished ? .success : .active),
+                    size: 24
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(progress.isFinished ? "已从 GitHub 同步到本地" : "正在从 GitHub 拉取仓库")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(errorMessage ?? progress.summary)
+                        .font(.caption)
+                        .foregroundStyle(errorMessage != nil ? Color.red : Color.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                if let onRetry, errorMessage != nil {
+                    Button("重试", action: onRetry)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(accent, in: Capsule())
+                        .buttonStyle(CollectionPressStyle())
+                } else {
+                    Text("\(overallPercent)%")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(accent)
+                }
+            }
+
+            VStack(spacing: 9) {
+                ForEach(OfflineSyncProgress.ModuleKind.allCases) { kind in
+                    moduleRow(kind: kind, state: progress.state(for: kind))
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .collectionSurface(radius: 18)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("repo-sync-progress-card")
+    }
+
+    private func moduleRow(kind: OfflineSyncProgress.ModuleKind, state: OfflineSyncProgress.ModuleState) -> some View {
+        let fraction = state.fraction
+        return VStack(alignment: .leading, spacing: 4.5) {
+            HStack(spacing: 6) {
+                Image(systemName: state.isCompleted ? "checkmark.circle.fill" : kind.symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(state.isCompleted ? accent : .secondary)
+                    .frame(width: 14)
+
+                Text(kind.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 6)
+
+                Text(state.countText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(state.isCompleted ? accent : .secondary)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.07))
+                    Capsule()
+                        .fill(state.isCompleted ? accent : accent.opacity(0.82))
+                        .frame(width: fraction > 0 ? max(6, geo.size.width * fraction) : 0)
+                        .animation(
+                            reduceMotion ? nil : .easeOut(duration: 0.20),
+                            value: fraction
+                        )
+                }
+            }
+            .frame(height: 4)
+        }
+    }
+}
+
+/// Compact per-section progress banner shown at the top of Blog, Talks, and Photos tabs while syncing.
+struct ModuleSyncProgressBanner: View {
+    let kind: OfflineSyncProgress.ModuleKind
+    let state: OfflineSyncProgress.ModuleState
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var accent: Color { Color.adaptiveAccent(colorScheme) }
+    private var percent: Int { Int((state.fraction * 100).rounded()) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                RingProgressView(
+                    progress: state.fraction,
+                    state: state.isCompleted ? .success : .active,
+                    size: 18
+                )
+                Text(state.isCompleted ? "\(kind.title)已存入本地" : "正在拉取\(kind.title)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Text(state.isCompleted ? state.countText : "\(state.countText) · \(percent)%")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: state.fraction > 0 ? max(6, geo.size.width * state.fraction) : 0)
+                        .animation(
+                            reduceMotion ? nil : .easeOut(duration: 0.20),
+                            value: state.fraction
+                        )
+                }
+            }
+            .frame(height: 3.5)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .collectionSurface(radius: 14)
+    }
+}
+
+/// Minimal empty state shown on every root tab when the user has not signed in to GitHub.
+struct SignedOutGateView: View {
+    let title: String
+    let symbol: String
+    let subtitle: String
+    let onSignIn: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Spacer(minLength: 0)
+
+            ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                    .frame(width: 64, height: 64)
+                Image(systemName: symbol)
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
+
+            Button {
+                Haptics.medium()
+                onSignIn()
+            } label: {
+                Label("登录 GitHub", systemImage: "person.crop.circle.badge.checkmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 11)
+                    .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+            }
+            .buttonStyle(CollectionPressStyle())
+            .padding(.top, 4)
+            .accessibilityIdentifier("signed-out-login-button")
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .appPageBackground()
+    }
+}

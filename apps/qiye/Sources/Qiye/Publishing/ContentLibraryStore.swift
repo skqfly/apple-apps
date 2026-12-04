@@ -390,8 +390,12 @@ final class ContentLibraryStore {
             return nil
         }
         guard !name.isEmpty else { return nil }
-        let url = pending.imageURL(named: name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return pending.localImageURL(forRemoteURL: pending.imageURL(named: name))
+            ?? (FileManager.default.fileExists(atPath: pending.imageURL(named: name).path) ? pending.imageURL(named: name) : nil)
+    }
+
+    func localImageURL(for url: URL) -> URL? {
+        pending.localImageURL(forRemoteURL: url)
     }
 
     func movePhoto(_ id: String, before destinationID: String?) throws {

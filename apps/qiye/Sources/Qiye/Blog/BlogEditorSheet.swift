@@ -610,6 +610,17 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
         var parent: HighlightedMarkdownEditor
         var lastScheme: ColorScheme?
         private var isUpdatingAttributes = false
+        private var highlightWorkItem: DispatchWorkItem?
+
+        private static let headingRegex = try? NSRegularExpression(pattern: #"^#{1,6}\s+.*$"#, options: [.anchorsMatchLines])
+        private static let headingMarkerRegex = try? NSRegularExpression(pattern: #"^(#{1,6})\s+"#, options: [.anchorsMatchLines])
+        private static let quoteRegex = try? NSRegularExpression(pattern: #"^>\s+.*$"#, options: [.anchorsMatchLines])
+        private static let calloutRegex = try? NSRegularExpression(pattern: #"^>\s+\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\].*$"#, options: [.anchorsMatchLines, .caseInsensitive])
+        private static let boldRegex = try? NSRegularExpression(pattern: #"\*\*[^*\n]+\*\*"#)
+        private static let inlineCodeRegex = try? NSRegularExpression(pattern: #"`[^`\n]+`"#)
+        private static let fencedCodeRegex = try? NSRegularExpression(pattern: #"```[\s\S]*?```"#)
+        private static let mathRegex = try? NSRegularExpression(pattern: #"(?<!\\)\$[^$\n]+\$|\$\$[\s\S]*?\$\$"#)
+        private static let linkRegex = try? NSRegularExpression(pattern: #"!?\[[^\]]*\]\([^)]+\)"#)
 
         init(parent: HighlightedMarkdownEditor) {
             self.parent = parent
@@ -664,10 +675,22 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isUpdatingAttributes else { return }
-            parent.text = textView.text ?? ""
+            let currentText = textView.text ?? ""
+            parent.text = currentText
             parent.controller.syncSelectionState()
             guard textView.markedTextRange == nil else { return }
-            applyHighlighting(to: textView, text: parent.text, scheme: parent.colorScheme)
+            highlightWorkItem?.cancel()
+            if currentText.utf16.count <= 1_500 {
+                applyHighlighting(to: textView, text: currentText, scheme: parent.colorScheme)
+            } else {
+                let scheme = parent.colorScheme
+                let item = DispatchWorkItem { [weak self, weak textView] in
+                    guard let self, let textView, textView.markedTextRange == nil else { return }
+                    self.applyHighlighting(to: textView, text: textView.text ?? "", scheme: scheme)
+                }
+                highlightWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.09, execute: item)
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -676,6 +699,7 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            highlightWorkItem?.cancel()
             parent.controller.handleEndEditing()
         }
 
@@ -687,7 +711,6 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             defer { isUpdatingAttributes = false }
             lastScheme = scheme
 
-            let selected = textView.selectedRange
             let baseFont = UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
             let boldFont = UIFont.monospacedSystemFont(ofSize: 15.5, weight: .bold)
             let headingFont = UIFont.monospacedSystemFont(ofSize: 16, weight: .bold)
@@ -704,37 +727,41 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             let linkColor = isDark ? UIColor(red: 0.56, green: 0.74, blue: 0.95, alpha: 1) : UIColor(red: 0.18, green: 0.38, blue: 0.64, alpha: 1)
             let mathColor = isDark ? UIColor(red: 0.74, green: 0.66, blue: 0.92, alpha: 1) : UIColor(red: 0.40, green: 0.28, blue: 0.60, alpha: 1)
 
-            let attr = NSMutableAttributedString(string: text, attributes: [
+            let storage = textView.textStorage
+            let full = NSRange(location: 0, length: storage.length)
+            guard full.length == ns.length else { return }
+
+            let baseAttrs: [NSAttributedString.Key: Any] = [
                 .font: baseFont,
                 .foregroundColor: plainColor,
                 .paragraphStyle: paragraph
-            ])
-            let full = NSRange(location: 0, length: ns.length)
+            ]
+            textView.typingAttributes = baseAttrs
 
-            func style(_ pattern: String, options: NSRegularExpression.Options = [], color: UIColor, font: UIFont? = nil, group: Int = 0) {
-                guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return }
+            storage.beginEditing()
+            storage.setAttributes(baseAttrs, range: full)
+
+            func style(_ regex: NSRegularExpression?, color: UIColor, font: UIFont? = nil, group: Int = 0) {
+                guard let regex else { return }
                 for m in regex.matches(in: text, range: full) {
                     let target = m.range(at: group)
-                    guard target.location != NSNotFound else { continue }
-                    attr.addAttribute(.foregroundColor, value: color, range: target)
-                    if let font { attr.addAttribute(.font, value: font, range: target) }
+                    guard target.location != NSNotFound, NSMaxRange(target) <= full.length else { continue }
+                    storage.addAttribute(.foregroundColor, value: color, range: target)
+                    if let font { storage.addAttribute(.font, value: font, range: target) }
                 }
             }
 
-            style(#"^#{1,6}\s+.*$"#, options: [.anchorsMatchLines], color: headingColor, font: headingFont)
-            style(#"^(#{1,6})\s+"#, options: [.anchorsMatchLines], color: markerColor, group: 1)
-            style(#"^>\s+.*$"#, options: [.anchorsMatchLines], color: quoteColor)
-            style(#"^>\s+\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\].*$"#, options: [.anchorsMatchLines, .caseInsensitive], color: calloutColor, font: boldFont)
-            style(#"\*\*[^*\n]+\*\*"#, color: headingColor, font: boldFont)
-            style(#"`[^`\n]+`"#, color: codeColor, font: baseFont)
-            style(#"```[\s\S]*?```"#, color: codeColor, font: baseFont)
-            style(#"(?<!\\)\$[^$\n]+\$|\$\$[\s\S]*?\$\$"#, color: mathColor)
-            style(#"!?\[[^\]]*\]\([^)]+\)"#, color: linkColor)
+            style(Self.headingRegex, color: headingColor, font: headingFont)
+            style(Self.headingMarkerRegex, color: markerColor, group: 1)
+            style(Self.quoteRegex, color: quoteColor)
+            style(Self.calloutRegex, color: calloutColor, font: boldFont)
+            style(Self.boldRegex, color: headingColor, font: boldFont)
+            style(Self.inlineCodeRegex, color: codeColor, font: baseFont)
+            style(Self.fencedCodeRegex, color: codeColor, font: baseFont)
+            style(Self.mathRegex, color: mathColor)
+            style(Self.linkRegex, color: linkColor)
 
-            textView.attributedText = attr
-            if selected.location + selected.length <= ns.length {
-                textView.selectedRange = selected
-            }
+            storage.endEditing()
         }
     }
 }

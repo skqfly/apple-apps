@@ -9,9 +9,10 @@ struct MotionBackdropRecessionModifier: ViewModifier {
     private var tokens: MotionTokens { .shared }
 
     func body(content: Content) -> some View {
+        // Stay on CoreAnimation's GPU transform fast-path (no persistent .blur offscreen pass on Lists).
         content
             .scaleEffect(isActive && !reduceMotion ? tokens.backdropScale : 1.0)
-            .blur(radius: isActive && !reduceMotion ? tokens.backdropBlur : 0)
+            .opacity(isActive && !reduceMotion ? 0.90 : 1.0)
             .animation(tokens.backdropAnimation(reduceMotion: reduceMotion), value: isActive)
     }
 }
@@ -25,6 +26,7 @@ struct MotionStaggeredEntranceModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
     @State private var opacityVisible = false
+    @State private var hasAppearedOnce = false
     @State private var animTask: Task<Void, Never>?
     private var tokens: MotionTokens { .shared }
 
@@ -33,7 +35,11 @@ struct MotionStaggeredEntranceModifier: ViewModifier {
         content
             .offset(y: offsetY)
             .opacity(opacityVisible ? 1 : 0)
-            .onAppear { runEntrance() }
+            .onAppear {
+                guard !hasAppearedOnce else { return }
+                hasAppearedOnce = true
+                runEntrance()
+            }
             .onDisappear { animTask?.cancel() }
             .onChange(of: tokens.replayNonce) { _, _ in
                 if tokens.lastReplayKind == kind {
@@ -47,6 +53,11 @@ struct MotionStaggeredEntranceModifier: ViewModifier {
         if resetFirst {
             isVisible = false
             opacityVisible = false
+        }
+        if reduceMotion || index >= 6 {
+            isVisible = true
+            opacityVisible = true
+            return
         }
         let delay = tokens.staggerDelay(index: index, for: kind, reduceMotion: reduceMotion)
         if delay <= 0.001 {
@@ -78,6 +89,7 @@ struct MotionSheetContentModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
     @State private var opacitySettled = false
+    @State private var hasRevealedOnce = false
     @State private var revealTask: Task<Void, Never>?
     private var tokens: MotionTokens { .shared }
 
@@ -86,7 +98,11 @@ struct MotionSheetContentModifier: ViewModifier {
         content
             .offset(y: travel)
             .opacity(opacitySettled ? 1 : (reduceMotion ? 0 : 0.72))
-            .onAppear { runReveal() }
+            .onAppear {
+                guard !hasRevealedOnce else { return }
+                hasRevealedOnce = true
+                runReveal()
+            }
             .onDisappear { revealTask?.cancel() }
             .onChange(of: tokens.replayNonce) { _, _ in
                 if tokens.lastReplayKind == .tabSheet {

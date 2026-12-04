@@ -22,6 +22,7 @@ final class TalksStore {
             return
         }
         #endif
+        guard AppLaunchMode.allowsDemoContent else { return }
         if let url = Bundle.main.url(forResource: "site", withExtension: "json"),
            let data = try? Data(contentsOf: url),
            let document = try? JSONDecoder().decode(BundledTalks.self, from: data) {
@@ -50,6 +51,24 @@ final class TalksStore {
         hasRemoteSnapshot = authoritative
         error = nil
         hasLoaded = true
+    }
+
+    func applySyncedPosts(_ synced: [TalkPost]) {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitest-content") else { return }
+        snapshotRevision += 1
+        posts = synced
+        hasRemoteSnapshot = true
+        error = nil
+        hasLoaded = true
+    }
+
+    func clear() {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitest-content") else { return }
+        snapshotRevision += 1
+        posts = []
+        hasRemoteSnapshot = false
+        error = nil
+        hasLoaded = false
     }
 
     func refresh() async {

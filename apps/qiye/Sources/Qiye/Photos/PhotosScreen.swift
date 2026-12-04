@@ -11,6 +11,7 @@ struct PhotosScreen: View {
     let pending: PendingChangesStore
     let library: ContentLibraryStore
     let canPublish: Bool
+    var syncProgress: OfflineSyncProgress? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
@@ -26,7 +27,6 @@ struct PhotosScreen: View {
     @State private var hoveredPhotoID: String?
     @State private var isSelecting = false
     @State private var selectedPhotoIDs: Set<String> = []
-    @State private var showsFilterMenu = false
     @Namespace private var photoZoom
 
     private var layout: PhotoWallLayout {
@@ -145,6 +145,13 @@ struct PhotosScreen: View {
                             .transition(.motionChip(reduceMotion: reduceMotion))
                     }
 
+                    if let syncProgress, syncProgress.state(for: .photos).isActive {
+                        ModuleSyncProgressBanner(kind: .photos, state: syncProgress.state(for: .photos))
+                            .padding(.horizontal, AppPageLayout.horizontalInset)
+                            .padding(.vertical, 6)
+                            .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+                    }
+
                     if let progress = pending.publishProgress {
                         PublishProgressBanner(progress: progress)
                             .padding(.horizontal, AppPageLayout.horizontalInset)
@@ -176,7 +183,6 @@ struct PhotosScreen: View {
                     hoveredID: $hoveredPhotoID,
                     library: library
                 ))
-                .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: displayedWebsitePhotos.map(\.id))
                 .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: layout)
                 .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: isBusy)
                 .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: pending.publishProgress != nil)
@@ -193,13 +199,15 @@ struct PhotosScreen: View {
         }
         .appPageBackground()
         .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
-        .navigationBarTitleDisplayMode(isSelecting ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar { topBarToolbar }
         .refreshable { await refresh() }
         .task {
             library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
-            await store.refreshIfNeeded()
-            library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
+            if syncProgress == nil {
+                await store.refreshIfNeeded()
+                library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
+            }
             let failures = await moveDraftsToLibrary()
             if !failures.isEmpty { report(failures.joined(separator: "\n")) }
         }
@@ -238,26 +246,6 @@ struct PhotosScreen: View {
                 }
                 .padding(.horizontal, 16)
                 .transition(.motionToast(edge: .bottom, reduceMotion: reduceMotion))
-            }
-        }
-        .overlay {
-            MotionAnchoredMenuOverlay(
-                isPresented: $showsFilterMenu,
-                origin: .topTrailing,
-                topInset: 6,
-                horizontalInset: 16,
-                width: 220
-            ) {
-                MotionMenuSectionHeader(title: "筛选状态")
-                statusMenuButton(.all, count: allCount)
-                statusMenuButton(.published, count: publishedCount)
-                statusMenuButton(.unpublished, count: unpublishedCount)
-
-                Divider().padding(.vertical, 3)
-
-                MotionMenuSectionHeader(title: "视图布局")
-                layoutMenuButton(.standard)
-                layoutMenuButton(.gallery)
             }
         }
         .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
@@ -316,9 +304,17 @@ struct PhotosScreen: View {
     }
 
     private var filterLayoutMenu: some View {
-        Button {
-            Haptics.light()
-            showsFilterMenu.toggle()
+        Menu {
+            Section("筛选状态") {
+                statusMenuButton(.all, count: allCount)
+                statusMenuButton(.published, count: publishedCount)
+                statusMenuButton(.unpublished, count: unpublishedCount)
+            }
+
+            Section("视图布局") {
+                layoutMenuButton(.standard)
+                layoutMenuButton(.gallery)
+            }
         } label: {
             ToolbarActionIcon(
                 "筛选与视图",
@@ -333,32 +329,32 @@ struct PhotosScreen: View {
 
     private func statusMenuButton(_ option: PhotoStatusFilter, count: Int) -> some View {
         let isSelected = statusFilter == option
-        return MotionMenuRowButton(
-            title: "\(option.title)（\(count)）",
-            systemImage: option.systemImage,
-            isSelected: isSelected
-        ) {
+        return Button {
             Haptics.selection()
-            showsFilterMenu = false
-            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
                 statusFilter = option
             }
+        } label: {
+            Label(
+                "\(option.title)（\(count)）",
+                systemImage: isSelected ? "checkmark" : option.systemImage
+            )
         }
         .accessibilityIdentifier("content-status-\(option.rawValue)")
     }
 
     private func layoutMenuButton(_ option: PhotoWallLayout) -> some View {
         let isSelected = layout == option
-        return MotionMenuRowButton(
-            title: option.title,
-            systemImage: option.systemImage,
-            isSelected: isSelected
-        ) {
+        return Button {
             Haptics.selection()
-            showsFilterMenu = false
-            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
                 wallLayoutRaw = option.rawValue
             }
+        } label: {
+            Label(
+                option.title,
+                systemImage: isSelected ? "checkmark" : option.systemImage
+            )
         }
         .accessibilityIdentifier("photo-layout-\(option.rawValue)")
     }
@@ -471,13 +467,12 @@ struct PhotosScreen: View {
         } else {
             ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                 sectionHeader(title: section.title, count: section.items.count)
-                    .padding(.top, index == 0 ? 4 : 20)
+                    .padding(.top, index == 0 ? 2 : 18)
 
                 LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
-                    ForEach(Array(section.items.enumerated()), id: \.element.id) { itemIndex, item in
+                    ForEach(section.items) { item in
                         wallItemCell(item)
                             .id(item.id)
-                            .motionStaggeredEntrance(index: index == 0 ? itemIndex : 8)
                     }
                 }
                 .padding(.horizontal, gridHorizontalInset)

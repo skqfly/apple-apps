@@ -9,6 +9,7 @@ struct TalksScreen: View {
     let canPublish: Bool
     let authorName: String
     let avatarURL: URL?
+    var syncProgress: OfflineSyncProgress? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var composer = false
@@ -20,12 +21,11 @@ struct TalksScreen: View {
     @State private var noticeTask: Task<Void, Never>?
     @State private var statusFilter: ContentStatusFilter?
     @State private var selectedTag: String?
-    @State private var showsFilterMenu = false
-    @State private var showsTagSubmenu = false
     @Namespace private var imageZoom
 
     init(store: TalksStore, pending: PendingChangesStore, photos: PhotoLibraryStore,
-         library: ContentLibraryStore, canPublish: Bool, authorName: String, avatarURL: URL?) {
+         library: ContentLibraryStore, canPublish: Bool, authorName: String, avatarURL: URL?,
+         syncProgress: OfflineSyncProgress? = nil) {
         self.store = store
         self.pending = pending
         self.photos = photos
@@ -33,6 +33,7 @@ struct TalksScreen: View {
         self.canPublish = canPublish
         self.authorName = authorName
         self.avatarURL = avatarURL
+        self.syncProgress = syncProgress
     }
 
     private var searchTerm: String { store.query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -96,6 +97,14 @@ struct TalksScreen: View {
                     .listRowBackground(Color.clear)
             }
 
+            if let syncProgress, syncProgress.state(for: .talks).isActive {
+                ModuleSyncProgressBanner(kind: .talks, state: syncProgress.state(for: .talks))
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+
             if let progress = pending.publishProgress {
                 PublishProgressBanner(progress: progress)
                     .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
@@ -121,9 +130,8 @@ struct TalksScreen: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
+                ForEach(posts) { post in
                     talkRow(for: post)
-                        .motionStaggeredEntrance(index: index)
                 }
             }
         }
@@ -145,12 +153,6 @@ struct TalksScreen: View {
                     .padding(.bottom, 4)
                     .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             }
-        }
-        .overlay {
-            talkFilterMenuOverlay
-        }
-        .onChange(of: showsFilterMenu) { _, open in
-            if !open { showsTagSubmenu = false }
         }
         .onDisappear { noticeTask?.cancel() }
         .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索说说或 #标签")
@@ -199,18 +201,14 @@ struct TalksScreen: View {
         }
         .task {
             library.syncTalks(store.posts, authoritative: store.hasRemoteSnapshot)
-            await store.loadIfNeeded()
-            library.syncTalks(store.posts, authoritative: store.hasRemoteSnapshot)
+            if syncProgress == nil {
+                await store.loadIfNeeded()
+                library.syncTalks(store.posts, authoritative: store.hasRemoteSnapshot)
+            }
         }
         .refreshable {
             await store.refresh()
             library.syncTalks(store.posts, authoritative: store.hasRemoteSnapshot)
-        }
-        .onChange(of: pending.committedRevision) {
-            Task {
-                await store.refresh()
-                library.syncTalks(store.posts, authoritative: store.hasRemoteSnapshot)
-            }
         }
     }
 
@@ -296,7 +294,7 @@ struct TalksScreen: View {
             }
             .tint(editSwipeTint)
         }
-        .listRowInsets(EdgeInsets(top: 7, leading: 18, bottom: 7, trailing: 18))
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
     }
@@ -443,9 +441,56 @@ struct TalksScreen: View {
     }
 
     private var filterMenu: some View {
-        Button {
-            Haptics.light()
-            showsFilterMenu.toggle()
+        Menu {
+            Section("筛选状态") {
+                statusMenuButton(
+                    nil,
+                    title: "全部",
+                    count: allCount,
+                    systemImage: "square.grid.2x2",
+                    identifier: "talk-filter-all"
+                )
+                statusMenuButton(
+                    .published,
+                    title: ContentStatusFilter.published.title,
+                    count: publishedCount,
+                    systemImage: "checkmark.circle",
+                    identifier: "talk-filter-published"
+                )
+                statusMenuButton(
+                    .unpublished,
+                    title: ContentStatusFilter.unpublished.title,
+                    count: unpublishedCount,
+                    systemImage: "doc.badge.clock",
+                    identifier: "talk-filter-unpublished"
+                )
+            }
+
+            if !allTags.isEmpty {
+                Section("标签") {
+                    Menu {
+                        tagMenuButton(nil, title: "全部标签", systemImage: "tag")
+                        ForEach(allTags, id: \.self) { tag in
+                            tagMenuButton(tag, title: "#\(tag)（\(talkCount(withTag: tag))）", systemImage: "number")
+                        }
+                    } label: {
+                        Label(
+                            selectedTag.map { "#\($0)（\(talkCount(withTag: $0))）" } ?? "全部标签",
+                            systemImage: "number"
+                        )
+                    }
+                }
+            }
+
+            if hasActiveFilter {
+                Section {
+                    Button(role: .destructive) {
+                        clearFilters()
+                    } label: {
+                        Label("清除全部筛选", systemImage: "xmark.circle")
+                    }
+                }
+            }
         } label: {
             ToolbarActionIcon(
                 "筛选说说",
@@ -458,75 +503,6 @@ struct TalksScreen: View {
         .accessibilityIdentifier("talk-filter-menu")
     }
 
-    private var talkFilterMenuOverlay: some View {
-        MotionAnchoredMenuOverlay(
-            isPresented: $showsFilterMenu,
-            origin: .topTrailing,
-            topInset: 6,
-            horizontalInset: 16,
-            width: 232
-        ) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    MotionMenuSectionHeader(title: "筛选状态")
-                    statusMenuButton(
-                        nil,
-                        title: "全部",
-                        count: allCount,
-                        systemImage: "square.grid.2x2",
-                        identifier: "talk-filter-all"
-                    )
-                    statusMenuButton(
-                        .published,
-                        title: ContentStatusFilter.published.title,
-                        count: publishedCount,
-                        systemImage: "checkmark.circle",
-                        identifier: "talk-filter-published"
-                    )
-                    statusMenuButton(
-                        .unpublished,
-                        title: ContentStatusFilter.unpublished.title,
-                        count: unpublishedCount,
-                        systemImage: "doc.badge.clock",
-                        identifier: "talk-filter-unpublished"
-                    )
-
-                    if !allTags.isEmpty {
-                        Divider().padding(.vertical, 3)
-                        MotionMenuSectionHeader(title: "标签")
-                        MotionMenuRowButton(
-                            title: selectedTag.map { "#\($0)（\(talkCount(withTag: $0))）" } ?? "全部标签",
-                            systemImage: "number",
-                            trailingChevron: true,
-                            chevronExpanded: showsTagSubmenu
-                        ) {
-                            Haptics.selection()
-                            showsTagSubmenu.toggle()
-                        }
-                        MotionSubmenuReveal(isExpanded: showsTagSubmenu, opensToLeft: true) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                tagMenuButton(nil, title: "全部标签", systemImage: "tag")
-                                ForEach(allTags, id: \.self) { tag in
-                                    tagMenuButton(tag, title: "#\(tag)（\(talkCount(withTag: tag))）", systemImage: "number")
-                                }
-                            }
-                            .padding(.leading, 12)
-                        }
-                    }
-
-                    if hasActiveFilter {
-                        Divider().padding(.vertical, 3)
-                        MotionMenuRowButton(title: "清除全部筛选", systemImage: "xmark.circle", isDestructive: true) {
-                            showsFilterMenu = false
-                            clearFilters()
-                        }
-                    }
-                }
-            }
-            .frame(maxHeight: 380)
-        }
-    }
-
     private func statusMenuButton(
         _ target: ContentStatusFilter?,
         title: String,
@@ -535,20 +511,17 @@ struct TalksScreen: View {
         identifier: String
     ) -> some View {
         let isSelected = statusFilter == target
-        return MotionMenuRowButton(
-            title: "\(title)（\(count)）",
-            systemImage: systemImage,
-            isSelected: isSelected
-        ) {
+        return Button {
             Haptics.selection()
-            showsFilterMenu = false
-            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
                 if let target {
                     statusFilter = (statusFilter == target ? nil : target)
                 } else {
                     statusFilter = nil
                 }
             }
+        } label: {
+            Label("\(title)（\(count)）", systemImage: isSelected ? "checkmark" : systemImage)
         }
         .accessibilityIdentifier(identifier)
     }
@@ -564,20 +537,17 @@ struct TalksScreen: View {
         } else {
             isSelected = selectedTag == nil
         }
-        return MotionMenuRowButton(
-            title: title,
-            systemImage: systemImage,
-            isSelected: isSelected
-        ) {
+        return Button {
             Haptics.selection()
-            showsFilterMenu = false
-            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
                 if let target {
                     selectedTag = isSelected ? nil : target
                 } else {
                     selectedTag = nil
                 }
             }
+        } label: {
+            Label(title, systemImage: isSelected ? "checkmark" : systemImage)
         }
     }
 
@@ -651,13 +621,16 @@ private struct TalkTimelineRow: View {
     let openImage: (Int) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
-                AsyncImage(url: avatarURL) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() }
-                    else { Image(systemName: "person.fill").resizable().scaledToFit().padding(8).foregroundStyle(.secondary) }
+                Group {
+                    if let avatarURL {
+                        RemotePhotoImage(url: avatarURL, contentMode: .fill, allowsRetry: false, maximumPixelSize: 128)
+                    } else {
+                        Image(systemName: "person.fill").resizable().scaledToFit().padding(8).foregroundStyle(.secondary)
+                    }
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: 30, height: 30)
                 .background(Color.primary.opacity(0.06), in: Circle()).clipShape(Circle())
                 .accessibilityHidden(true)
 
@@ -735,8 +708,8 @@ private struct TalkTimelineRow: View {
                 }
             }
         }
-        .padding(18)
-        .collectionSurface(radius: 22)
+        .padding(15)
+        .collectionSurface(radius: 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("talk-row-\(post.id)")
     }
@@ -786,12 +759,14 @@ private struct TalkTimelineRow: View {
     }
 }
 
+@MainActor
 private struct TalkImageGrid: View {
     let images: [TalkImage]
     let postID: String
     let imageZoom: Namespace.ID
     let open: (Int) -> Void
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
     private var columnCount: Int { images.count == 4 ? 2 : min(3, max(1, images.count)) }
 
     var body: some View {
@@ -827,7 +802,7 @@ private struct TalkImageGrid: View {
                         if let url = image.url {
                             Group {
                                 if url.isFileURL { LocalPhotoImage(url: url, maximumPixelSize: 900) }
-                                else if let local = offlineWebsite?.imageURL(for: url) { LocalPhotoImage(url: local, maximumPixelSize: 900) }
+                                else if let local = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) { LocalPhotoImage(url: local, maximumPixelSize: 900) }
                                 else {
                                     RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 900)
                                 }

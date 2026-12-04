@@ -89,6 +89,7 @@ final class RemoteImageCache: @unchecked Sendable {
     }
 }
 
+@MainActor
 struct RemotePhotoImage: View {
     let url: URL
     var contentMode: ContentMode = .fill
@@ -98,6 +99,7 @@ struct RemotePhotoImage: View {
     var maximumPixelSize = 1_600
 
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loadedImage: UIImage?
     @State private var loadedURL: URL?
@@ -135,7 +137,7 @@ struct RemotePhotoImage: View {
     }
 
     var body: some View {
-        if let local = offlineWebsite?.imageURL(for: url) {
+        if let local = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) {
             LocalPhotoImage(url: local, contentMode: contentMode, maximumPixelSize: maximumPixelSize)
         } else if prefersBundledPreview, let bundledURL {
             LocalPhotoImage(url: bundledURL, contentMode: contentMode, maximumPixelSize: maximumPixelSize)

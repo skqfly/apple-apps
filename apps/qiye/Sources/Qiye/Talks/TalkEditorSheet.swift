@@ -10,6 +10,7 @@ struct TalkEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var content: String
     @State private var date: Date
@@ -428,16 +429,12 @@ struct TalkEditorSheet: View {
                     Group {
                         if let url = image.url, url.isFileURL {
                             LocalPhotoImage(url: url)
-                        } else if let url = image.url, let local = offlineWebsite?.imageURL(for: url) {
+                        } else if let url = image.url, let local = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) {
                             LocalPhotoImage(url: local)
+                        } else if let url = image.url {
+                            RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 600)
                         } else {
-                            AsyncImage(url: image.url) { phase in
-                                if let loaded = phase.image {
-                                    loaded.resizable().scaledToFill()
-                                } else {
-                                    Color.secondary.opacity(0.12)
-                                }
-                            }
+                            Color.secondary.opacity(0.12)
                         }
                     }
                 } remove: {

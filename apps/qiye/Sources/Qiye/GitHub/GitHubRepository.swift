@@ -47,6 +47,11 @@ actor GitHubRepository {
         try await repositoryFile(path: path, ref: ref)
     }
 
+    /// Reads an immutable Git blob by SHA using the authenticated repository credential.
+    func fetchBlobData(sha: String) async throws -> Data {
+        try await blob(sha: sha)
+    }
+
     func cachedBlogPosts() -> [BlogPost] { blogCache }
     func cachedTalks() -> [TalkPost] { talksCache }
 

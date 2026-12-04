@@ -14,6 +14,9 @@ struct CollectionsScreen: View {
     let isSignedIn: Bool
     let avatarURL: URL?
     var authorName: String = "skqfly"
+    var syncProgress: OfflineSyncProgress? = nil
+    var syncError: String? = nil
+    var retrySync: (() -> Void)? = nil
     let open: (SiteSection) -> Void
     let showAccount: () -> Void
     let showStudio: () -> Void
@@ -21,6 +24,7 @@ struct CollectionsScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var newEntry: DirectoryKind?
@@ -41,9 +45,18 @@ struct CollectionsScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 headerPulseSection
                     .motionStaggeredEntrance(index: 0)
+
+                if let syncProgress {
+                    RepoSyncProgressCard(
+                        progress: syncProgress,
+                        errorMessage: syncError,
+                        onRetry: retrySync
+                    )
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+                }
 
                 if hasEditorialSpotlight {
                     editorialSpotlightSection
@@ -56,8 +69,8 @@ struct CollectionsScreen: View {
                     .motionStaggeredEntrance(index: 5)
             }
             .padding(.horizontal, AppPageLayout.horizontalInset)
-            .padding(.top, 2)
-            .padding(.bottom, 36)
+            .padding(.top, 4)
+            .padding(.bottom, 32)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
@@ -168,17 +181,26 @@ struct CollectionsScreen: View {
             Text(feedbackMessage ?? "")
         }
         .task {
-            async let loadBlog: Void = blog.loadIfNeeded()
-            async let loadPhotos: Void = photos.refreshIfNeeded()
-            async let loadTalks: Void = talks.loadIfNeeded()
-            async let loadDashboard: Void = refreshDashboardIfNeeded()
-            _ = await (loadBlog, loadPhotos, loadTalks, loadDashboard)
-            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
-            library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
-            library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
-            if offlineWebsite == nil { await directory.refresh() }
+            if isSignedIn || AppLaunchMode.allowsDemoContent {
+                async let loadDashboard: Void = refreshDashboardIfNeeded()
+                if offlineWebsite == nil {
+                    async let loadBlog: Void = blog.loadIfNeeded()
+                    async let loadPhotos: Void = photos.refreshIfNeeded()
+                    async let loadTalks: Void = talks.loadIfNeeded()
+                    _ = await (loadBlog, loadPhotos, loadTalks, loadDashboard)
+                    await directory.refresh()
+                } else {
+                    _ = await loadDashboard
+                }
+                library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+                library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
+                library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
+            }
         }
         .refreshable {
+            if let retrySync {
+                retrySync()
+            }
             async let rBlog: Void = blog.refresh()
             async let rDir: Void = directory.refresh()
             async let rPhotos: Void = photos.refresh()
@@ -661,7 +683,7 @@ struct CollectionsScreen: View {
     }
 
     private func essayCoverBanner(url: URL) -> some View {
-        let resolved = url.isFileURL ? url : (offlineWebsite?.imageURL(for: url) ?? url)
+        let resolved = url.isFileURL ? url : (localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) ?? url)
         return Color.clear
             .frame(height: 146)
             .overlay {
@@ -670,15 +692,9 @@ struct CollectionsScreen: View {
                         if resolved.pathExtension.lowercased() == "svg" {
                             DirectorySVG(url: resolved) { Color.secondary.opacity(0.08) }
                         } else if resolved.isFileURL {
-                            LocalPhotoImage(url: resolved)
+                            LocalPhotoImage(url: resolved, maximumPixelSize: 900)
                         } else {
-                            AsyncImage(url: resolved) { phase in
-                                if let image = phase.image {
-                                    image.resizable().scaledToFill()
-                                } else {
-                                    Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
-                                }
-                            }
+                            RemotePhotoImage(url: resolved, contentMode: .fill, allowsRetry: false, maximumPixelSize: 900)
                         }
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -767,17 +783,11 @@ struct CollectionsScreen: View {
         let side: CGFloat = 58
         return Group {
             if url.isFileURL {
-                LocalPhotoImage(url: url)
-            } else if let local = offlineWebsite?.imageURL(for: url) {
-                LocalPhotoImage(url: local)
+                LocalPhotoImage(url: url, maximumPixelSize: 300)
+            } else if let local = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) {
+                LocalPhotoImage(url: local, maximumPixelSize: 300)
             } else {
-                AsyncImage(url: url) { phase in
-                    if let loaded = phase.image {
-                        loaded.resizable().scaledToFill()
-                    } else {
-                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                    }
-                }
+                RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 300)
             }
         }
         .frame(width: side, height: side)
@@ -1038,9 +1048,7 @@ struct CollectionsScreen: View {
         do {
             let sha = try await pending.commitAll(repository: repository)
             Haptics.success()
-            presentFeedback("已推送到 GitHub（提交 \(String(sha.prefix(7)))），网站部署完成后即可见。")
-            await blog.refresh()
-            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+            presentFeedback("已保存本地并推送到 GitHub（提交 \(String(sha.prefix(7)))），网站部署完成后即可见。")
             await dashboard.refresh()
         } catch {
             Haptics.error()

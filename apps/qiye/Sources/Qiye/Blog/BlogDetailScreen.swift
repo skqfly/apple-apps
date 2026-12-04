@@ -83,6 +83,7 @@ struct ArticleEditorialView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
 
     private var trimmedSummary: String {
         post.description.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,13 +96,13 @@ struct ArticleEditorialView: View {
 
             if post.hasCustomCover, let url = post.imageURL {
                 coverHero(url: url, alt: post.imageAlt)
-                    .padding(.top, 22)
+                    .padding(.top, 14)
             }
 
             Rectangle()
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075))
                 .frame(height: 0.75)
-                .padding(.vertical, 24)
+                .padding(.vertical, 16)
 
             if blocks.isEmpty, let emptyBodyText {
                 Text(emptyBodyText)
@@ -119,8 +120,8 @@ struct ArticleEditorialView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, 56)
+        .padding(.top, 6)
+        .padding(.bottom, 52)
         .frame(maxWidth: 720, alignment: .leading)
         .frame(maxWidth: .infinity)
     }
@@ -128,10 +129,10 @@ struct ArticleEditorialView: View {
     private var editorialHeader: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(post.title)
-                .font(.title.weight(.bold))
+                .font(.title2.weight(.bold))
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
-                .lineSpacing(4)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
@@ -218,7 +219,7 @@ struct ArticleEditorialView: View {
 
     @ViewBuilder
     private func coverHero(url: URL, alt: String?) -> some View {
-        let local = url.isFileURL ? url : offlineWebsite?.imageURL(for: url)
+        let local = url.isFileURL ? url : (localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url))
         let trimmedAlt = alt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let showsCaption = !trimmedAlt.isEmpty
             && trimmedAlt != BlogPost.defaultImageAlt

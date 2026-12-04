@@ -3,9 +3,16 @@ import Observation
 
 @Observable @MainActor
 final class PendingChangesStore {
+    struct CommittedSnapshot: Sendable {
+        let commitSHA: String
+        let files: [String: Data]
+        let deletions: [String]
+    }
+
     private(set) var changes: [PendingChange] = []
     private(set) var revision = 0
     private(set) var committedRevision = 0
+    private(set) var lastCommittedSnapshot: CommittedSnapshot?
     private(set) var isCommitting = false
     private(set) var publishProgress: GitHubRepository.PublishProgress?
     private(set) var error: String?
@@ -26,6 +33,7 @@ final class PendingChangesStore {
     @ObservationIgnored private let metadataURL: URL
     @ObservationIgnored private var loadFailure: Error?
     @ObservationIgnored private var inFlightIDs: Set<UUID> = []
+    @ObservationIgnored private var knownImageNames: Set<String> = []
     @ObservationIgnored private let isFixture: Bool
 
     // A directory parameter also allows Foundation checks to inject write failures.
@@ -44,6 +52,24 @@ final class PendingChangesStore {
         imageDirectory = base.appendingPathComponent("images", isDirectory: true)
         metadataURL = base.appendingPathComponent("changes.json")
         loadFromDisk()
+        refreshKnownImageNames()
+    }
+
+    private func refreshKnownImageNames() {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: imageDirectory, includingPropertiesForKeys: nil) else {
+            knownImageNames = []
+            return
+        }
+        knownImageNames = Set(files.map(\.lastPathComponent))
+    }
+
+    /// O(1) in-memory lookup for locally staged/retained Qiye-uploaded images so freshly published
+    /// talks, blogs, and photos render immediately from disk without waiting for CDN/Pages deployment.
+    func localImageURL(forRemoteURL url: URL) -> URL? {
+        if url.isFileURL { return url }
+        let name = url.lastPathComponent
+        guard validImageName(name), knownImageNames.contains(name) else { return nil }
+        return imageURL(named: name)
     }
 
     func report(_ failure: Error) { error = failure.localizedDescription }
@@ -402,6 +428,7 @@ final class PendingChangesStore {
         }
         do {
             let assets = try assets(for: snapshot)
+            var lastBuiltBatch: GitHubRepository.BatchChange?
             // Journal before sending anything. An interrupted attempt remains retryable.
             try transaction { $0.unresolvedIDs.formUnion(ids) }
             let sha = try await repository.publishBatch(
@@ -414,7 +441,9 @@ final class PendingChangesStore {
                     }
                 }
             ) { head in
-                try await self.buildBatch(snapshot: snapshot, repository: repository, head: head)
+                let built = try await self.buildBatch(snapshot: snapshot, repository: repository, head: head)
+                lastBuiltBatch = built
+                return built
             }
             // Only acknowledge the captured IDs. New operations staged while awaiting
             // GitHub remain in the queue and their image files remain on disk.
@@ -423,6 +452,17 @@ final class PendingChangesStore {
                 candidate.changes.removeAll { ids.contains($0.id) }
                 candidate.unresolvedIDs.subtract(ids)
             }
+            var mergedFiles = assets
+            if let lastBuiltBatch {
+                for (path, data) in lastBuiltBatch.files {
+                    mergedFiles[path] = data
+                }
+            }
+            lastCommittedSnapshot = CommittedSnapshot(
+                commitSHA: sha,
+                files: mergedFiles,
+                deletions: lastBuiltBatch?.deletions ?? []
+            )
             lastCommitSHA = sha
             committedRevision += 1
             collectUnusedImages()
@@ -576,6 +616,7 @@ final class PendingChangesStore {
         guard validImageName(name) else { throw StagingFailure.missingImage }
         try FileManager.default.createDirectory(at: imageDirectory, withIntermediateDirectories: true)
         try image.write(to: imageURL(named: name), options: .atomic)
+        knownImageNames.insert(name)
     }
 
     private func loadImage(named name: String) throws -> Data {
@@ -605,11 +646,21 @@ final class PendingChangesStore {
             for image in record.post.images {
                 if let url = image.originalURL, url.isFileURL, let name = try? ownedImageName(url) { retained.insert(name) }
             }
+            // Retain Qiye-uploaded talk images locally so newly published talks never show "load failed"
+            // while GitHub Pages is still deploying or when offline.
+            for source in record.publishedSources ?? [] {
+                let name = URL(fileURLWithPath: source).lastPathComponent
+                if validImageName(name) { retained.insert(name) }
+            }
         }
         for record in blogs {
             if let cover = record.post.rawImageSource, let url = URL(string: cover), url.isFileURL,
                let name = try? ownedImageName(url) {
                 retained.insert(name)
+            }
+            for source in record.publishedSources ?? [] {
+                let name = URL(fileURLWithPath: source).lastPathComponent
+                if validImageName(name) { retained.insert(name) }
             }
             if let regex = try? NSRegularExpression(pattern: #"file://[^\s)"'>]+"#) {
                 let ns = record.post.body as NSString
@@ -631,7 +682,10 @@ final class PendingChangesStore {
             }
         }
         guard let files = try? FileManager.default.contentsOfDirectory(at: imageDirectory, includingPropertiesForKeys: nil) else { return }
-        for file in files where !retained.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }
+        for file in files where !retained.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+            knownImageNames.remove(file.lastPathComponent)
+        }
     }
 
     enum StagingFailure: LocalizedError {

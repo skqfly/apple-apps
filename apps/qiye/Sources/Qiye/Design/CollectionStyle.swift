@@ -160,7 +160,7 @@ extension EnvironmentValues {
 
 enum AppPageLayout {
     static let horizontalInset: CGFloat = 16
-    static let topInset: CGFloat = 8
+    static let topInset: CGFloat = 4
 }
 
 extension View {
@@ -170,10 +170,10 @@ extension View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Native Large Title for top-level root tabs, collapsing smoothly on scroll.
+    /// Compact inline navigation title for root tabs to avoid excessive top whitespace.
     func appLargeNavigationTitle(_ title: String) -> some View {
         navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
     }
 
     func appContentTitle() -> some View {

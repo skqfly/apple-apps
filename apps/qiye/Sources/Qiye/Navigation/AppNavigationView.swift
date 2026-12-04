@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 struct AppNavigationView: View {
     @State private var selectedSection: SiteSection = {
         let arguments = ProcessInfo.processInfo.arguments
@@ -19,26 +20,37 @@ struct AppNavigationView: View {
     @State private var offlineWebsite: OfflineWebsite?
     @State private var offlineError: String?
     @State private var isSyncingOffline = false
+    @State private var offlineSyncProgress: OfflineSyncProgress?
+    @State private var syncDismissTask: Task<Void, Never>?
     @State private var offlineSync = OfflineWebsiteSync()
     @State private var showingStudio = false
-    @State private var tabTransitionNonce = 0
-    @State private var tabTransitionDirection: CGFloat = 1
-    @State private var previousSectionIndex = 0
+    @State private var showingLoginSheet = false
+    @State private var account: AccountStore
+    @State private var showingAccount = ProcessInfo.processInfo.arguments.contains("--account")
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var canShowContent: Bool {
+        account.isSignedIn || AppLaunchMode.allowsDemoContent
+    }
 
     init() {
+        let account = AccountStore()
         let pending = PendingChangesStore()
         let repository = GitHubRepository()
-        let photos = PhotoLibraryStore()
+        let photos = PhotoLibraryStore(repository: repository)
         let blog = BlogStore(repository: repository)
         let talks = TalksStore(repository: repository)
         let directory = SiteDirectoryStore(repository: repository)
-        let offlineWebsite = OfflineWebsite.current()
+        let shouldLoadLocal = account.isSignedIn || AppLaunchMode.allowsDemoContent
+        let offlineWebsite = shouldLoadLocal ? OfflineWebsite.current() : nil
         if let offlineWebsite {
             photos.useOfflineSnapshot(offlineWebsite, authoritative: false)
             blog.useOfflineSnapshot(offlineWebsite)
             talks.useOfflineSnapshot(offlineWebsite, authoritative: false)
             directory.useOfflineSnapshot(offlineWebsite)
         }
+        _account = State(initialValue: account)
         _repository = State(initialValue: repository)
         _photos = State(initialValue: photos)
         _blog = State(initialValue: blog)
@@ -47,12 +59,11 @@ struct AppNavigationView: View {
         _offlineWebsite = State(initialValue: offlineWebsite)
         _pending = State(initialValue: pending)
         let contentLibrary = ContentLibraryStore(pending: pending)
-        contentLibrary.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+        if shouldLoadLocal {
+            contentLibrary.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+        }
         _library = State(initialValue: contentLibrary)
     }
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var account = AccountStore()
-    @State private var showingAccount = ProcessInfo.processInfo.arguments.contains("--account")
 
     var body: some View {
         Group {
@@ -61,13 +72,6 @@ struct AppNavigationView: View {
         }
         .appPageBackground()
         .tint(.primary)
-        .onChange(of: selectedSection) { oldValue, newValue in
-            let oldIdx = SiteSection.allCases.firstIndex(of: oldValue) ?? previousSectionIndex
-            let newIdx = SiteSection.allCases.firstIndex(of: newValue) ?? oldIdx
-            tabTransitionDirection = newIdx >= oldIdx ? 1 : -1
-            previousSectionIndex = newIdx
-            tabTransitionNonce &+= 1
-        }
         #if DEBUG
         .overlay {
             MotionTuningOverlay()
@@ -79,6 +83,7 @@ struct AppNavigationView: View {
                 library: library,
                 offlineError: offlineError,
                 isSyncingOffline: isSyncingOffline,
+                syncProgress: offlineSyncProgress,
                 refreshOffline: refreshOfflineWebsite,
                 openStudio: {
                     showingAccount = false
@@ -87,6 +92,22 @@ struct AppNavigationView: View {
                     }
                 }
             )
+        }
+        .sheet(isPresented: $showingLoginSheet) {
+            NavigationStack {
+                GitHubLoginScreen(store: account)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                showingLoginSheet = false
+                            } label: {
+                                ToolbarActionIcon("关闭", systemImage: "xmark")
+                            }
+                        }
+                    }
+            }
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(30)
         }
         .sheet(isPresented: $showingStudio) {
             NavigationStack {
@@ -105,16 +126,37 @@ struct AppNavigationView: View {
             .presentationCornerRadius(30)
         }
         .task {
-            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
-            library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
-            library.syncTalks(talks.posts, authoritative: false)
+            if canShowContent {
+                library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+                library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
+                library.syncTalks(talks.posts, authoritative: false)
+            }
             await account.restore()
         }
         .task(id: account.credentialRevision) {
             let token = account.currentToken()
             await repository.updateToken(token)
             dashboard.updateToken(token)
-            if token != nil { await refreshOfflineWebsite() }
+            if token != nil {
+                showingLoginSheet = false
+                if offlineWebsite == nil, let saved = OfflineWebsite.current() {
+                    applySnapshot(saved, authoritative: false)
+                }
+                await refreshOfflineWebsite()
+            } else if !AppLaunchMode.allowsDemoContent {
+                syncDismissTask?.cancel()
+                offlineWebsite = nil
+                offlineError = nil
+                offlineSyncProgress = nil
+                blog.clear()
+                talks.clear()
+                photos.clearRemote()
+                directory.clear()
+                dashboard.clear()
+            }
+        }
+        .onChange(of: pending.committedRevision) { _, _ in
+            handleLocalCommitPublished()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -125,28 +167,97 @@ struct AppNavigationView: View {
             }
         }
         .environment(\.offlineWebsite, offlineWebsite)
+        .environment(\.localMediaResolver, resolveLocalMediaURL)
+    }
+
+    private func resolveLocalMediaURL(_ url: URL) -> URL? {
+        if url.isFileURL { return url }
+        if let cached = offlineWebsite?.imageURL(for: url) { return cached }
+        return library.localImageURL(for: url)
+    }
+
+    /// Immediately persists a freshly published commit (newly uploaded talk/blog/photo images
+    /// and updated JSON/Markdown) into the local `OfflineWebsite` snapshot so newly published
+    /// content never flashes "load failed" while waiting for GitHub Pages to deploy.
+    private func handleLocalCommitPublished() {
+        guard let committed = pending.lastCommittedSnapshot else { return }
+        if let updated = try? OfflineWebsite.applyingLocalCommit(
+            base: offlineWebsite,
+            commitSHA: committed.commitSHA,
+            files: committed.files,
+            deletions: committed.deletions
+        ) {
+            applySnapshot(updated, authoritative: true)
+        } else if account.currentToken() != nil {
+            Task { await refreshOfflineWebsite() }
+        }
+    }
+
+    private func applySnapshot(_ snapshot: OfflineWebsite, authoritative: Bool) {
+        offlineWebsite = snapshot
+        photos.useOfflineSnapshot(snapshot, authoritative: authoritative)
+        blog.useOfflineSnapshot(snapshot, authoritative: authoritative)
+        talks.useOfflineSnapshot(snapshot, authoritative: authoritative)
+        directory.useOfflineSnapshot(snapshot)
+        library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
+        library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
+        library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
     }
 
     private func refreshOfflineWebsite() async {
         guard account.currentToken() != nil, !isSyncingOffline else { return }
+        syncDismissTask?.cancel()
         isSyncingOffline = true
         offlineError = nil
+        if offlineSyncProgress == nil || offlineSyncProgress?.isFinished == true {
+            offlineSyncProgress = OfflineSyncProgress()
+        }
         defer { isSyncingOffline = false }
         do {
-            guard let snapshot = try await offlineSync.sync(repository: repository),
-                  snapshot.directory != offlineWebsite?.directory else { return }
-            offlineWebsite = snapshot
-            photos.useOfflineSnapshot(snapshot, authoritative: true)
-            blog.useOfflineSnapshot(snapshot, authoritative: true)
-            talks.useOfflineSnapshot(snapshot, authoritative: true)
-            directory.useOfflineSnapshot(snapshot)
-            library.syncBlogs(blog.posts, authoritative: blog.hasRemoteSnapshot)
-            library.syncPhotos(photos.photos, authoritative: photos.hasRemoteSnapshot)
-            library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
+            let snapshot = try await offlineSync.sync(
+                repository: repository,
+                onProgress: { progress in
+                    Task { @MainActor in
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            offlineSyncProgress = progress
+                        }
+                    }
+                },
+                onPartialUpdate: { payload in
+                    Task { @MainActor in
+                        switch payload {
+                        case .siteMetadata(let syncedTalks, let syncedPhotos, let syncedProjects, let syncedFriends):
+                            talks.applySyncedPosts(syncedTalks)
+                            photos.applySyncedPhotos(syncedPhotos)
+                            directory.applySynced(projects: syncedProjects, friends: syncedFriends)
+                            library.syncTalks(syncedTalks, authoritative: true)
+                            library.syncPhotos(syncedPhotos, authoritative: true)
+                        case .blogs(let syncedBlogs):
+                            blog.applySyncedPosts(syncedBlogs)
+                            library.syncBlogs(syncedBlogs, authoritative: true)
+                        }
+                    }
+                }
+            )
+            if let snapshot, snapshot.directory != offlineWebsite?.directory {
+                applySnapshot(snapshot, authoritative: true)
+            }
+            scheduleProgressDismiss()
         } catch is CancellationError { }
         catch let error as URLError where error.code == .cancelled { }
         catch {
             offlineError = "无法更新离线副本。\(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleProgressDismiss() {
+        syncDismissTask?.cancel()
+        syncDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled, !isSyncingOffline, offlineError == nil else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                offlineSyncProgress = nil
+            }
         }
     }
 
@@ -173,7 +284,9 @@ struct AppNavigationView: View {
 
     private func sectionContent(_ section: SiteSection) -> some View {
         NavigationStack {
-            Group {
+            if !canShowContent {
+                signedOutSection(for: section)
+            } else {
                 switch section {
                 case .home:
                     CollectionsScreen(
@@ -188,29 +301,92 @@ struct AppNavigationView: View {
                         isSignedIn: account.isSignedIn,
                         avatarURL: account.avatarURL,
                         authorName: account.name,
+                        syncProgress: offlineSyncProgress,
+                        syncError: offlineError,
+                        retrySync: { Task { await refreshOfflineWebsite() } },
                         open: { target in selectedSection = target },
                         showAccount: { showingAccount = true },
                         showStudio: { showingStudio = true }
                     )
                 case .photos:
-                    PhotosScreen(store: photos, repository: repository, pending: pending, library: library, canPublish: account.isSignedIn)
+                    PhotosScreen(
+                        store: photos,
+                        repository: repository,
+                        pending: pending,
+                        library: library,
+                        canPublish: account.isSignedIn,
+                        syncProgress: offlineSyncProgress
+                    )
                 case .blog:
                     BlogScreen(
                         store: blog,
                         pending: pending,
                         library: library,
                         canPublish: account.isSignedIn,
-                        defaultAuthor: account.name
+                        defaultAuthor: account.name,
+                        syncProgress: offlineSyncProgress
                     )
                 case .talks:
-                    TalksScreen(store: talks, pending: pending, photos: photos, library: library, canPublish: account.isSignedIn, authorName: account.name, avatarURL: account.avatarURL)
+                    TalksScreen(
+                        store: talks,
+                        pending: pending,
+                        photos: photos,
+                        library: library,
+                        canPublish: account.isSignedIn,
+                        authorName: account.name,
+                        avatarURL: account.avatarURL,
+                        syncProgress: offlineSyncProgress
+                    )
                 }
             }
-            .motionTabEntrance(trigger: tabTransitionNonce, direction: tabTransitionDirection)
+        }
+    }
+
+    private func signedOutSection(for section: SiteSection) -> some View {
+        let title: String
+        let symbol: String
+        let subtitle: String
+        switch section {
+        case .home:
+            title = "登录 GitHub 开始使用栖页"
+            symbol = "person.crop.circle"
+            subtitle = "未登录时不展示仓库内容。登录后将自动从 GitHub 分模块拉取并保存到本地。"
+        case .blog:
+            title = "登录后查看博客"
+            symbol = "doc.text"
+            subtitle = "登录 GitHub 后将自动拉取文章并缓存在本地，支持离线阅读与写作。"
+        case .talks:
+            title = "登录后查看说说"
+            symbol = "text.bubble"
+            subtitle = "登录 GitHub 后将自动拉取说说与配图到本地，发表时先存本地再推送。"
+        case .photos:
+            title = "登录后查看图片"
+            symbol = "photo.on.rectangle"
+            subtitle = "登录 GitHub 后将自动拉取相册与图片并保存在本地。"
+        }
+
+        return SignedOutGateView(
+            title: title,
+            symbol: symbol,
+            subtitle: subtitle,
+            onSignIn: { showingLoginSheet = true }
+        )
+        .appNavigationTitle(section == .home ? "栖页" : section.title)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    showingAccount = true
+                } label: {
+                    ProfileAvatar(isSignedIn: false, avatarURL: nil)
+                }
+                .accessibilityLabel("个人中心")
+                .accessibilityIdentifier("home-account-button")
+            }
         }
     }
 }
 
 extension EnvironmentValues {
     @Entry var offlineWebsite: OfflineWebsite? = nil
+    @Entry var localMediaResolver: @MainActor (URL) -> URL? = { _ in nil }
 }

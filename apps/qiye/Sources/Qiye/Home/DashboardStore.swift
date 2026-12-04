@@ -38,10 +38,23 @@ final class DashboardStore {
         pages = .init()
         contributions = .init()
         lastRefreshedAt = nil
+        guard next != nil || AppLaunchMode.allowsDemoContent else { return }
         tokenRefresh = Task { [weak self] in
             guard let self else { return }
             await self.refresh()
         }
+    }
+
+    func clear() {
+        token = nil
+        revision += 1
+        tokenRefresh?.cancel()
+        website = .init()
+        repository = .init()
+        workflows = .init()
+        pages = .init()
+        contributions = .init()
+        lastRefreshedAt = nil
     }
 
     func refresh() async {

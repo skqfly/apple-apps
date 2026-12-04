@@ -6,6 +6,7 @@ struct AccountScreen: View {
     let library: ContentLibraryStore
     let offlineError: String?
     let isSyncingOffline: Bool
+    var syncProgress: OfflineSyncProgress? = nil
     let refreshOffline: () async -> Void
     var openStudio: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
@@ -179,6 +180,7 @@ struct AccountScreen: View {
                     canSyncWebsite: store.isSignedIn,
                     offlineError: offlineError,
                     isSyncingOffline: isSyncingOffline,
+                    syncProgress: syncProgress,
                     refreshOffline: refreshOffline
                 )
             } label: {

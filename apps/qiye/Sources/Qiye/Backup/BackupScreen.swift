@@ -6,6 +6,7 @@ struct BackupScreen: View {
     let canSyncWebsite: Bool
     let offlineError: String?
     let isSyncingOffline: Bool
+    var syncProgress: OfflineSyncProgress? = nil
     let refreshOffline: () async -> Void
     @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.colorScheme) private var colorScheme
@@ -32,7 +33,13 @@ struct BackupScreen: View {
     var body: some View {
         Form {
             Section {
-                if isSyncingOffline {
+                if let syncProgress, isSyncingOffline || !syncProgress.isFinished {
+                    RepoSyncProgressCard(progress: syncProgress, errorMessage: offlineError) {
+                        Task { await refreshOffline() }
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                    .listRowBackground(Color.clear)
+                } else if isSyncingOffline {
                     HStack(spacing: 12) {
                         MonochromeFormIcon(systemImage: "arrow.triangle.2.circlepath")
                         Text("正在保存网站内容…")

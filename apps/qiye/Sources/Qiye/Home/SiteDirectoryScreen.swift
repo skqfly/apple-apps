@@ -12,6 +12,7 @@ final class SiteDirectoryStore {
 
     init(repository: GitHubRepository) {
         self.repository = repository
+        guard AppLaunchMode.allowsDemoContent else { return }
         if let url = Bundle.main.url(forResource: "site", withExtension: "json"),
            let data = try? Data(contentsOf: url),
            let site = try? JSONDecoder().decode(SiteDirectoryDocument.self, from: data) {
@@ -45,6 +46,20 @@ final class SiteDirectoryStore {
         revision += 1
         projects = site.projectsPageContent.projects
         friends = site.friendsPageContent.friends
+        error = nil
+    }
+
+    func applySynced(projects: [SiteDirectoryEntry], friends: [SiteDirectoryEntry]) {
+        revision += 1
+        self.projects = projects
+        self.friends = friends
+        error = nil
+    }
+
+    func clear() {
+        revision += 1
+        projects = []
+        friends = []
         error = nil
     }
 
@@ -92,7 +107,7 @@ struct SiteDirectoryScreen: View {
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
                                         count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(entries) { entry in
                         Button {
                             selected = entry
                             Haptics.light()
@@ -100,7 +115,6 @@ struct SiteDirectoryScreen: View {
                             DirectoryCard(entry: entry, kind: kind)
                         }
                         .buttonStyle(CollectionPressStyle())
-                        .motionStaggeredEntrance(index: index)
                     }
                 }
             }
@@ -241,33 +255,28 @@ private struct DirectoryEntrySheet: View {
     }
 }
 
+@MainActor
 private struct DirectoryArtwork: View {
     let entry: SiteDirectoryEntry
     let kind: DirectoryKind
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.localMediaResolver) private var localMediaResolver
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 Color.appAccent.opacity(0.09)
                 if let url = entry.imageURL {
-                    let source = offlineWebsite?.imageURL(for: url) ?? url
+                    let source = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) ?? url
                     let mode: ContentMode = kind == .friends ? .fit : .fill
                     if url.pathExtension.lowercased() == "svg" {
                         DirectorySVG(url: source) { placeholder }
                     } else if source.isFileURL {
-                        LocalPhotoImage(url: source, contentMode: mode)
+                        LocalPhotoImage(url: source, contentMode: mode, maximumPixelSize: 600)
                             .frame(width: geometry.size.width, height: geometry.size.height)
                     } else {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable()
-                                    .aspectRatio(contentMode: mode)
-                                    .frame(width: geometry.size.width, height: geometry.size.height)
-                            } else {
-                                placeholder
-                            }
-                        }
+                        RemotePhotoImage(url: url, contentMode: mode, allowsRetry: false, maximumPixelSize: 600)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
                     }
                 } else {
                     placeholder

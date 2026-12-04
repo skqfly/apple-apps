@@ -12,6 +12,7 @@ struct HomeScreen: View {
     @State private var showsWebsiteDetails = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
     private var onAccent: Color { Color.adaptiveOnAccent(colorScheme) }
@@ -23,19 +24,29 @@ struct HomeScreen: View {
     var body: some View {
         Form {
             siteOverviewSection
+                .motionSheetContent(index: 0)
 
             if let progress = pending.publishProgress, pending.isCommitting {
                 publishProgressSection(progress)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             } else if !pending.changes.isEmpty {
                 pendingQueueSection
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             }
 
             contributionsSection
+                .motionSheetContent(index: 1)
 
             workflowsSection
+                .motionSheetContent(index: 2)
 
             refreshSection
+                .motionSheetContent(index: 3)
         }
+        .animation(
+            MotionTokens.shared.toastSpring(reduceMotion: reduceMotion),
+            value: pending.isCommitting ? "committing" : "pending-\(pending.changes.count)"
+        )
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
@@ -486,8 +497,9 @@ struct HomeScreen: View {
                         Label("暂无待推送的改动", systemImage: "checkmark.circle")
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(pending.changes) { change in
+                        ForEach(Array(pending.changes.enumerated()), id: \.element.id) { index, change in
                             pendingRow(change)
+                                .motionStaggeredEntrance(index: index)
                         }
                     }
                 } header: {

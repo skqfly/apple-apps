@@ -21,6 +21,9 @@ struct AppNavigationView: View {
     @State private var isSyncingOffline = false
     @State private var offlineSync = OfflineWebsiteSync()
     @State private var showingStudio = false
+    @State private var tabTransitionNonce = 0
+    @State private var tabTransitionDirection: CGFloat = 1
+    @State private var previousSectionIndex = 0
 
     init() {
         let pending = PendingChangesStore()
@@ -58,6 +61,18 @@ struct AppNavigationView: View {
         }
         .appPageBackground()
         .tint(.primary)
+        .onChange(of: selectedSection) { oldValue, newValue in
+            let oldIdx = SiteSection.allCases.firstIndex(of: oldValue) ?? previousSectionIndex
+            let newIdx = SiteSection.allCases.firstIndex(of: newValue) ?? oldIdx
+            tabTransitionDirection = newIdx >= oldIdx ? 1 : -1
+            previousSectionIndex = newIdx
+            tabTransitionNonce &+= 1
+        }
+        #if DEBUG
+        .overlay {
+            MotionTuningOverlay()
+        }
+        #endif
         .sheet(isPresented: $showingAccount) {
             AccountScreen(
                 store: account,
@@ -191,6 +206,7 @@ struct AppNavigationView: View {
                     TalksScreen(store: talks, pending: pending, photos: photos, library: library, canPublish: account.isSignedIn, authorName: account.name, avatarURL: account.avatarURL)
                 }
             }
+            .motionTabEntrance(trigger: tabTransitionNonce, direction: tabTransitionDirection)
         }
     }
 }

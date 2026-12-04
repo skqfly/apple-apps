@@ -511,15 +511,17 @@ private struct MarkdownDetailsCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 Haptics.selection()
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                    expanded.toggle()
-                }
+                expanded.toggle()
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .animation(
+                            MotionTokens.shared.accordionAnimation(expanding: expanded, reduceMotion: reduceMotion),
+                            value: expanded
+                        )
                         .frame(width: 16)
                     Text(summary)
                         .font(.subheadline.weight(.semibold))
@@ -533,16 +535,20 @@ private struct MarkdownDetailsCard: View {
             }
             .buttonStyle(.plain)
 
-            if expanded && !bodyText.isEmpty {
-                Rectangle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07))
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 14)
+            if !bodyText.isEmpty {
+                MotionAccordionContent(isExpanded: expanded) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07))
+                            .frame(height: 0.5)
+                            .padding(.horizontal, 14)
 
-                MarkdownBlocks(bodyText, baseURL: baseURL)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .padding(.bottom, 14)
+                        MarkdownBlocks(bodyText, baseURL: baseURL)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 12)
+                            .padding(.bottom, 14)
+                    }
+                }
             }
         }
         .background(

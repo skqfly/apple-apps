@@ -144,6 +144,7 @@ struct ContentActionStyle: ButtonStyle {
                     .allowsHitTesting(false)
             }
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .animation(reduceMotion ? nil : CollectionStyle.press, value: configuration.isPressed)
             .frame(minWidth: ButtonMetrics.minimumHitSide, minHeight: ButtonMetrics.minimumHitSide)
             .contentShape(Rectangle())
     }

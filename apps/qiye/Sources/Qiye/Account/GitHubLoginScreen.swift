@@ -4,9 +4,11 @@ struct GitHubLoginScreen: View {
     let store: AccountStore
     @State private var token = ""
     @State private var confirmsLogout = false
+    @State private var showsClassicToken = false
     @State private var loginTask: Task<Void, Never>?
     @FocusState private var tokenFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var destructiveColor: Color {
         colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
@@ -120,15 +122,39 @@ struct GitHubLoginScreen: View {
                     guideStepRow(number: "1", text: "Resource owner 选择 skqfly，仅勾选 skqfly.github.io 仓库。")
                     guideStepRow(number: "2", text: "权限设置：Contents 选 Read and write，Actions 选 Read-only。")
 
-                    DisclosureGroup("也可以使用 Classic Token") {
-                        FormExternalLinkRow(
-                            title: "创建 Classic Token",
-                            subtitle: "仅需勾选 public_repo 权限范围",
-                            systemImage: "key",
-                            destination: URL(string: "https://github.com/settings/tokens/new?scopes=public_repo&description=Qiye")!
-                        )
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            Haptics.selection()
+                            showsClassicToken.toggle()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("也可以使用 Classic Token")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .rotationEffect(.degrees(showsClassicToken ? 90 : 0))
+                                    .animation(
+                                        MotionTokens.shared.accordionAnimation(expanding: showsClassicToken, reduceMotion: reduceMotion),
+                                        value: showsClassicToken
+                                    )
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        MotionAccordionContent(isExpanded: showsClassicToken) {
+                            FormExternalLinkRow(
+                                title: "创建 Classic Token",
+                                subtitle: "仅需勾选 public_repo 权限范围",
+                                systemImage: "key",
+                                destination: URL(string: "https://github.com/settings/tokens/new?scopes=public_repo&description=Qiye")!
+                            )
+                            .padding(.top, 10)
+                        }
                     }
-                    .font(.subheadline)
                 } header: {
                     Text("创建 Token 指引")
                 }

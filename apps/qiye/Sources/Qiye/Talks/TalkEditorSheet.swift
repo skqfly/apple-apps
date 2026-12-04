@@ -89,6 +89,7 @@ struct TalkEditorSheet: View {
                             PhotosPicker(selection: $pickerItems, maxSelectionCount: max(1, remaining), matching: .images) {
                                 ActionIcon("相册", systemImage: "photo.on.rectangle.angled")
                             }
+                            .motionToolbarButton(index: 0)
                             .disabled(remaining == 0 || busy)
 
                             Button {
@@ -100,6 +101,7 @@ struct TalkEditorSheet: View {
                             } label: {
                                 ActionIcon("拍照", systemImage: "camera")
                             }
+                            .motionToolbarButton(index: 1)
                             .disabled(remaining == 0 || busy)
 
                             Button {
@@ -107,6 +109,7 @@ struct TalkEditorSheet: View {
                             } label: {
                                 ActionIcon("照片墙", systemImage: "square.grid.2x2")
                             }
+                            .motionToolbarButton(index: 2)
                             .disabled(remaining == 0 || busy)
 
                             Menu {
@@ -115,8 +118,10 @@ struct TalkEditorSheet: View {
                                 ActionIcon("AI 写作助手", systemImage: "sparkles")
                                     .foregroundStyle(AISettingsStore.shared.isConfigured ? Color.adaptiveAccent(colorScheme) : .primary)
                             }
+                            .motionToolbarButton(index: 3)
                             .disabled(busy)
                         }
+                        .motionFloatingToolbar(fromBottom: false)
                         .buttonStyle(CollectionPressStyle())
 
                         Spacer(minLength: 0)
@@ -152,8 +157,10 @@ struct TalkEditorSheet: View {
                         .padding(.top, 2)
                 }
                 .padding(20)
+                .motionSheetContent(index: 0)
             }
             .appPageBackground()
+            .motionBackdropRecede(showsCustomAI)
             .appNavigationTitle(post == nil ? "写说说" : "编辑说说")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -185,21 +192,47 @@ struct TalkEditorSheet: View {
             } message: {
                 Text("当前编辑的内容与照片尚未保存，退出后将不会保留。")
             }
-            .alert("AI 自定义指令", isPresented: $showsCustomAI) {
-                TextField("例如：改成轻松幽默的一句话", text: $customAIInstruction)
-                Button("生成") {
-                    let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-                    customAIInstruction = ""
-                    if !instruction.isEmpty {
-                        activeAIRequest = AIWritingRequest(
-                            title: "AI 说说助手",
-                            applyTitle: "替换说说",
-                            system: AIWritingPrompts.talkSystem,
-                            prompt: AIWritingPrompts.talkCustom(instruction: instruction, text: content)
-                        ) { result in content = result }
+            .overlay {
+                MotionCenteredPanelOverlay(
+                    isPresented: $showsCustomAI,
+                    title: "AI 自定义指令",
+                    message: "输入你想让 AI 改写或润色的方向。"
+                ) {
+                    VStack(spacing: 12) {
+                        TextField("例如：改成轻松幽默的一句话", text: $customAIInstruction)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                        HStack(spacing: 10) {
+                            Button("取消") {
+                                customAIInstruction = ""
+                                showsCustomAI = false
+                            }
+                            .contentActionStyle(.standard, size: .medium)
+                            .frame(maxWidth: .infinity)
+
+                            Button("生成") {
+                                let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                                customAIInstruction = ""
+                                showsCustomAI = false
+                                if !instruction.isEmpty {
+                                    activeAIRequest = AIWritingRequest(
+                                        title: "AI 说说助手",
+                                        applyTitle: "替换说说",
+                                        system: AIWritingPrompts.talkSystem,
+                                        prompt: AIWritingPrompts.talkCustom(instruction: instruction, text: content)
+                                    ) { result in content = result }
+                                }
+                            }
+                            .contentActionStyle(.prominent, size: .medium)
+                            .disabled(customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .frame(maxWidth: .infinity)
+                        }
                     }
                 }
-                Button("取消", role: .cancel) { customAIInstruction = "" }
             }
             .sheet(isPresented: $showsAISettings) {
                 NavigationStack {
@@ -262,6 +295,7 @@ struct TalkEditorSheet: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+                            .transition(.motionChip(reduceMotion: reduceMotion))
                     }
 
                     TextField("#添加标签", text: $newTagText)
@@ -291,6 +325,7 @@ struct TalkEditorSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: detectedTags)
             }
         }
     }
@@ -451,7 +486,7 @@ struct TalkEditorSheet: View {
         let isSelected = publishState == value
         return Button {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 publishState = value
             }
         } label: {

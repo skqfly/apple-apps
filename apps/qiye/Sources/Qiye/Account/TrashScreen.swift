@@ -11,6 +11,7 @@ struct TrashScreen: View {
     @State private var isPurgeAlertPresented = false
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
+    @State private var showsFilterMenu = false
 
     enum TrashFilter: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -123,6 +124,7 @@ struct TrashScreen: View {
                 if filter != .all {
                     Section {
                         activeFilterBar
+                            .transition(.motionChip(reduceMotion: reduceMotion))
                             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
@@ -159,7 +161,45 @@ struct TrashScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
                     .padding(.bottom, 4)
-                    .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+            }
+        }
+        .overlay {
+            MotionAnchoredMenuOverlay(
+                isPresented: $showsFilterMenu,
+                origin: .topTrailing,
+                topInset: 6,
+                horizontalInset: 16,
+                width: 212
+            ) {
+                MotionMenuSectionHeader(title: "按类型筛选")
+                ForEach(TrashFilter.allCases) { item in
+                    let isSelected = filter == item
+                    let itemCount = count(for: item)
+                    MotionMenuRowButton(
+                        title: "\(item.rawValue)（\(itemCount)）",
+                        systemImage: item.systemImage,
+                        isSelected: isSelected
+                    ) {
+                        Haptics.selection()
+                        showsFilterMenu = false
+                        withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+                            filter = item
+                        }
+                    }
+                    .accessibilityIdentifier("trash-filter-\(item.id)")
+                }
+
+                if filter != .all {
+                    Divider().padding(.vertical, 3)
+                    MotionMenuRowButton(title: "显示全部内容", systemImage: "xmark.circle") {
+                        Haptics.selection()
+                        showsFilterMenu = false
+                        withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+                            filter = .all
+                        }
+                    }
+                }
             }
         }
         .toolbar {
@@ -202,38 +242,9 @@ struct TrashScreen: View {
     // MARK: - Top-Right Filter Menu & Active Filter Bar
 
     private var filterMenu: some View {
-        Menu {
-            Section("按类型筛选") {
-                ForEach(TrashFilter.allCases) { item in
-                    let isSelected = filter == item
-                    let itemCount = count(for: item)
-                    Button {
-                        Haptics.selection()
-                        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                            filter = item
-                        }
-                    } label: {
-                        Label(
-                            "\(item.rawValue)（\(itemCount)）",
-                            systemImage: isSelected ? "checkmark" : item.systemImage
-                        )
-                    }
-                    .accessibilityIdentifier("trash-filter-\(item.id)")
-                }
-            }
-
-            if filter != .all {
-                Section {
-                    Button {
-                        Haptics.selection()
-                        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
-                            filter = .all
-                        }
-                    } label: {
-                        Label("显示全部内容", systemImage: "xmark.circle")
-                    }
-                }
-            }
+        Button {
+            Haptics.light()
+            showsFilterMenu.toggle()
         } label: {
             ToolbarActionIcon(
                 "筛选",
@@ -356,8 +367,9 @@ struct TrashScreen: View {
 
     private var blogsSection: some View {
         Section {
-            ForEach(filteredBlogs) { blog in
+            ForEach(Array(filteredBlogs.enumerated()), id: \.element.id) { index, blog in
                 blogRow(blog)
+                    .motionStaggeredEntrance(index: index)
                     .contextMenu {
                         rowContextMenu(
                             onRestore: { restore(blog: blog) },
@@ -393,8 +405,9 @@ struct TrashScreen: View {
 
     private var photosSection: some View {
         Section {
-            ForEach(filteredPhotos) { photo in
+            ForEach(Array(filteredPhotos.enumerated()), id: \.element.id) { index, photo in
                 photoRow(photo)
+                    .motionStaggeredEntrance(index: index)
                     .contextMenu {
                         rowContextMenu(
                             onRestore: { restore(photo: photo) },
@@ -430,8 +443,9 @@ struct TrashScreen: View {
 
     private var talksSection: some View {
         Section {
-            ForEach(filteredTalks) { talk in
+            ForEach(Array(filteredTalks.enumerated()), id: \.element.id) { index, talk in
                 talkRow(talk)
+                    .motionStaggeredEntrance(index: index)
                     .contextMenu {
                         rowContextMenu(
                             onRestore: { restore(talk: talk) },
@@ -788,11 +802,11 @@ struct TrashScreen: View {
 
     private func showNotice(_ text: String) {
         noticeTask?.cancel()
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { notice = text }
+        withAnimation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion)) { notice = text }
         noticeTask = Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            withAnimation(MotionTokens.shared.exitAnimation(for: .toast, reduceMotion: reduceMotion)) {
                 if notice == text { notice = nil }
             }
         }

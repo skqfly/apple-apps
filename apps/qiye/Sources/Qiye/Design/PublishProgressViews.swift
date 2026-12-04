@@ -47,10 +47,19 @@ struct RingProgressView: View {
                     style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90 + (shouldSpin ? spinAngle : 0)))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: visualArc)
+                .animation(
+                    reduceMotion ? nil : MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.22, for: .toast)),
+                    value: visualArc
+                )
 
             centerGlyph
+                .id(state)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
         }
+        .animation(
+            reduceMotion ? .easeOut(duration: 0.12) : MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.20, for: .toast)),
+            value: state
+        )
         .frame(width: size, height: size)
         .onAppear { startSpinIfNeeded() }
         .onChange(of: shouldSpin) { _, _ in startSpinIfNeeded() }
@@ -143,7 +152,10 @@ struct PublishProgressBanner: View {
                     Capsule()
                         .fill(accent)
                         .frame(width: max(8, geo.size.width * min(1, max(0, progress.fraction))))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: progress.fraction)
+                        .animation(
+                            reduceMotion ? nil : MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.24, for: .toast)),
+                            value: progress.fraction
+                        )
                 }
             }
             .frame(height: 4.5)

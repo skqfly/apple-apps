@@ -30,6 +30,8 @@ struct CollectionsScreen: View {
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var feedbackMessage: String?
     @State private var showsFeedback = false
+    @State private var showsCreateMenu = false
+    @State private var showsDirectorySubmenu = false
     #if DEBUG
     @State private var screenshotDestination: DirectoryKind?
     #endif
@@ -41,14 +43,17 @@ struct CollectionsScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 headerPulseSection
+                    .motionStaggeredEntrance(index: 0)
 
                 if hasEditorialSpotlight {
                     editorialSpotlightSection
                 }
 
                 quickCreateBar
+                    .motionStaggeredEntrance(index: 4)
 
                 siteDirectorySection
+                    .motionStaggeredEntrance(index: 5)
             }
             .padding(.horizontal, AppPageLayout.horizontalInset)
             .padding(.top, 2)
@@ -59,6 +64,67 @@ struct CollectionsScreen: View {
         .appPageBackground()
         .appLargeNavigationTitle("栖页")
         .toolbar { headerToolbar }
+        .overlay {
+            MotionAnchoredMenuOverlay(
+                isPresented: $showsCreateMenu,
+                origin: .topTrailing,
+                topInset: 6,
+                horizontalInset: 16,
+                width: 224
+            ) {
+                MotionMenuSectionHeader(title: "新建内容")
+                MotionMenuRowButton(title: "写文章", systemImage: "doc.badge.plus") {
+                    showsCreateMenu = false
+                    showsDirectorySubmenu = false
+                    showingBlogComposer = true
+                }
+                MotionMenuRowButton(title: "写说说", systemImage: "plus.bubble") {
+                    showsCreateMenu = false
+                    showsDirectorySubmenu = false
+                    showingComposer = true
+                }
+                MotionMenuRowButton(title: "传照片", systemImage: "photo.badge.plus") {
+                    showsCreateMenu = false
+                    showsDirectorySubmenu = false
+                    showingPhotoPicker = true
+                }
+                Divider().padding(.vertical, 3)
+                if isSignedIn {
+                    MotionMenuRowButton(
+                        title: "站点目录",
+                        systemImage: "square.grid.2x2",
+                        trailingChevron: true,
+                        chevronExpanded: showsDirectorySubmenu
+                    ) {
+                        Haptics.selection()
+                        showsDirectorySubmenu.toggle()
+                    }
+                    MotionSubmenuReveal(isExpanded: showsDirectorySubmenu, opensToLeft: true) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            MotionMenuRowButton(title: "添加项目", systemImage: DirectoryKind.projects.symbol) {
+                                showsCreateMenu = false
+                                showsDirectorySubmenu = false
+                                newEntry = .projects
+                            }
+                            MotionMenuRowButton(title: "添加友链", systemImage: DirectoryKind.friends.symbol) {
+                                showsCreateMenu = false
+                                showsDirectorySubmenu = false
+                                newEntry = .friends
+                            }
+                        }
+                        .padding(.leading, 12)
+                    }
+                } else {
+                    MotionMenuRowButton(title: "登录 GitHub 管理目录", systemImage: "person.crop.circle") {
+                        showsCreateMenu = false
+                        showAccount()
+                    }
+                }
+            }
+        }
+        .onChange(of: showsCreateMenu) { _, open in
+            if !open { showsDirectorySubmenu = false }
+        }
         .sheet(item: $newEntry) { kind in
             DirectoryEditor(store: directory, kind: kind)
         }
@@ -172,41 +238,32 @@ struct CollectionsScreen: View {
     }
 
     private var createMenu: some View {
-        Menu {
-            Button("写文章", systemImage: "doc.badge.plus") {
-                showingBlogComposer = true
-            }
-            Button("写说说", systemImage: "plus.bubble") {
-                showingComposer = true
-            }
-            Button("传照片", systemImage: "photo.badge.plus") {
-                showingPhotoPicker = true
-            }
-            Divider()
-            if isSignedIn {
-                Button("添加项目", systemImage: DirectoryKind.projects.symbol) { newEntry = .projects }
-                Button("添加友链", systemImage: DirectoryKind.friends.symbol) { newEntry = .friends }
-            } else {
-                Button("登录 GitHub 管理项目与友链", systemImage: "person.crop.circle", action: showAccount)
-            }
+        Button {
+            Haptics.light()
+            showsCreateMenu.toggle()
         } label: {
             ToolbarActionIcon("新建", systemImage: "plus")
         }
+        .accessibilityLabel("新建")
         .accessibilityIdentifier("home-create-menu")
     }
 
     // MARK: - 1. Whisper-Quiet Live Header & Conditional Publish Hero
 
     private var headerPulseSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let bannerKey = pending.isCommitting ? "committing" : (pending.changes.isEmpty ? "idle" : "pending-\(pending.changes.count)")
+        return VStack(alignment: .leading, spacing: 12) {
             editorialPulseHeader
 
             if let progress = pending.publishProgress, pending.isCommitting {
                 PublishProgressBanner(progress: progress)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             } else if !pending.changes.isEmpty {
                 oneTapPublishHero
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             }
         }
+        .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: bannerKey)
     }
 
     private var editorialPulseHeader: some View {
@@ -495,14 +552,17 @@ struct CollectionsScreen: View {
 
             if let latest = latestBlog {
                 featuredEssayCard(latest)
+                    .motionStaggeredEntrance(index: 1)
             }
 
             if let talk = latestTalk {
                 latestTalkCard(talk)
+                    .motionStaggeredEntrance(index: 2)
             }
 
             if !recentPhotos.isEmpty {
                 photoFilmstripCard
+                    .motionStaggeredEntrance(index: 3)
             }
         }
     }

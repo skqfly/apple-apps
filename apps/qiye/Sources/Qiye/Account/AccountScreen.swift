@@ -44,8 +44,11 @@ struct AccountScreen: View {
         NavigationStack {
             Form {
                 accountSection
+                    .motionSheetContent(index: 0)
                 siteAndContentSection
+                    .motionSheetContent(index: 1)
                 preferencesSection
+                    .motionSheetContent(index: 2)
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)

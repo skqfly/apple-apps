@@ -1,7 +1,8 @@
 import SwiftUI
 
 enum CollectionStyle {
-    static let spring = Animation.snappy(duration: 0.22)
+    static let spring = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.22)
+    static let press = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.16)
 }
 
 struct CollectionPressStyle: ButtonStyle {
@@ -12,7 +13,7 @@ struct CollectionPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35)
-            .animation(reduceMotion ? nil : CollectionStyle.spring, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : CollectionStyle.press, value: configuration.isPressed)
     }
 }
 

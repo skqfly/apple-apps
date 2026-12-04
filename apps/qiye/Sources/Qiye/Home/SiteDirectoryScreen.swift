@@ -92,7 +92,7 @@ struct SiteDirectoryScreen: View {
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
                                         count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
-                    ForEach(entries) { entry in
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         Button {
                             selected = entry
                             Haptics.light()
@@ -100,6 +100,7 @@ struct SiteDirectoryScreen: View {
                             DirectoryCard(entry: entry, kind: kind)
                         }
                         .buttonStyle(CollectionPressStyle())
+                        .motionStaggeredEntrance(index: index)
                     }
                 }
             }
@@ -186,26 +187,32 @@ private struct DirectoryEntrySheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(entry.title).appContentTitle()
+                        .motionSheetContent(index: 0)
                     if kind == .friends {
                         DirectoryArtwork(entry: entry, kind: kind)
                             .frame(width: 72, height: 72)
                             .clipShape(Circle())
+                            .motionSheetContent(index: 1)
                     } else {
                         DirectoryArtwork(entry: entry, kind: kind)
                             .frame(height: 180)
                             .clipShape(.rect(cornerRadius: 16))
+                            .motionSheetContent(index: 1)
                     }
                     if !entry.description.isEmpty {
                         Text(entry.description).foregroundStyle(.secondary)
+                            .motionSheetContent(index: 2)
                     }
                     if let tags = entry.tags, !tags.isEmpty {
                         Text(tags.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                            .motionSheetContent(index: 2)
                     }
                     if let destination = entry.destination {
                         Link(destination: destination) {
                             Label(kind == .projects ? "打开项目" : "拜访网站", systemImage: "arrow.up.right")
                         }
                         .contentActionStyle(.prominent, size: .large)
+                        .motionSheetContent(index: 3)
                     }
                 }
                 .padding(.horizontal, AppPageLayout.horizontalInset)

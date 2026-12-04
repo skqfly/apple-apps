@@ -30,7 +30,7 @@ struct ContentStatusPicker: View {
                 let count = counts[status, default: 0]
                 Button {
                     Haptics.selection()
-                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) { selection = status }
+                    withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) { selection = status }
                 } label: {
                     HStack(spacing: 5) {
                         Text(title)

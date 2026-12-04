@@ -17,14 +17,18 @@ struct MediaViewer: View {
     let items: [MediaViewerItem]
     let actions: AnyView?
     let allowsDismissal: Bool
+    var isBackdropReceded: Bool = false
     var onIndexChange: ((Int) -> Void)?
     var onSwipeUp: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.usesCollectionZoom) private var usesCollectionZoom
 
     @State private var index: Int
+    @State private var hasEnteredPreview = false
+    @State private var previewOpacityVisible = false
     @State private var isZoomed = false
     @State private var zoomResetToken = 0
     @GestureState private var isDragging = false
@@ -45,12 +49,14 @@ struct MediaViewer: View {
         initialIndex: Int = 0,
         actions: AnyView? = nil,
         allowsDismissal: Bool = true,
+        isBackdropReceded: Bool = false,
         onIndexChange: ((Int) -> Void)? = nil,
         onSwipeUp: (() -> Void)? = nil
     ) {
         self.items = items
         self.actions = actions
         self.allowsDismissal = allowsDismissal
+        self.isBackdropReceded = isBackdropReceded
         self.onIndexChange = onIndexChange
         self.onSwipeUp = onSwipeUp
         _index = State(initialValue: min(max(initialIndex, 0), max(items.count - 1, 0)))
@@ -109,6 +115,7 @@ struct MediaViewer: View {
             ZStack {
                 if current != nil {
                     imagePages(size: geometry.size)
+                        .motionBackdropRecede(isBackdropReceded)
                         .simultaneousGesture(
                             dragGesture(size: geometry.size),
                             including: isZoomed ? .subviews : .all
@@ -144,6 +151,7 @@ struct MediaViewer: View {
                 }
                 .buttonStyle(CollectionPressStyle())
                 .disabled(!allowsDismissal || !showsChrome)
+                .motionPreviewChrome(isShown: showsChrome, edgeOffsetY: -3)
                 .opacity(chromeOpacity)
                 .allowsHitTesting(showsChrome)
                 .accessibilityLabel("关闭")
@@ -154,6 +162,7 @@ struct MediaViewer: View {
                 if items.count > 1 {
                     counterPill
                         .padding(.top, 28)
+                        .motionPreviewChrome(isShown: showsChrome, edgeOffsetY: -3)
                         .opacity(chromeOpacity)
                         .allowsHitTesting(false)
                 }
@@ -162,6 +171,7 @@ struct MediaViewer: View {
                 controls
                     .padding(.horizontal, 20)
                     .padding(.bottom, 16)
+                    .motionPreviewChrome(isShown: showsChrome, edgeOffsetY: 3)
                     .opacity(chromeOpacity)
                     .allowsHitTesting(showsChrome)
             }
@@ -191,7 +201,34 @@ struct MediaViewer: View {
                 pullUpOffset = 0
             }
         }
+        .onAppear {
+            playPreviewEntrance(resetFirst: false)
+        }
+        .onChange(of: MotionTokens.shared.replayNonce) { _, _ in
+            if MotionTokens.shared.lastReplayKind == .preview {
+                playPreviewEntrance(resetFirst: true)
+            }
+        }
         .onDisappear { shareTask?.cancel() }
+    }
+
+    private func playPreviewEntrance(resetFirst: Bool) {
+        let tokens = MotionTokens.shared
+        if usesCollectionZoom && !resetFirst {
+            hasEnteredPreview = true
+            previewOpacityVisible = true
+            return
+        }
+        if resetFirst || !hasEnteredPreview {
+            hasEnteredPreview = false
+            previewOpacityVisible = false
+            withAnimation(tokens.previewSpring(reduceMotion: reduceMotion)) {
+                hasEnteredPreview = true
+            }
+            withAnimation(tokens.previewOpacityAnimation()) {
+                previewOpacityVisible = true
+            }
+        }
     }
 
     @ViewBuilder
@@ -216,7 +253,8 @@ struct MediaViewer: View {
 
     private func imagePages(size: CGSize) -> some View {
         let pageStride = size.width + 16
-        let dismissScale = 1 - min(dismissOffset / max(size.height * 2.2, 1), 0.24)
+        let dismissScale: CGFloat = reduceMotion ? 1.0 : (1 - min(dismissOffset / max(size.height * 2.2, 1), 0.24))
+        let entranceScale: CGFloat = (reduceMotion || hasEnteredPreview) ? 1.0 : CGFloat(MotionTokens.shared.previewStartScale)
         return ZStack {
             ForEach(nearbyItems) { entry in
                 let isCurrent = entry.position == index
@@ -239,7 +277,8 @@ struct MediaViewer: View {
             }
         }
         .offset(y: dismissOffset + pullUpOffset)
-        .scaleEffect(dismissScale)
+        .scaleEffect(dismissScale * entranceScale)
+        .opacity(previewOpacityVisible ? 1 : 0)
         .frame(width: size.width, height: size.height)
         .contentShape(.rect)
         .clipped()
@@ -254,6 +293,7 @@ struct MediaViewer: View {
                     ActionIcon("分享照片", systemImage: "square.and.arrow.up")
                 }
             }
+            .motionToolbarButton(index: 0)
             .disabled(current == nil || isPreparingShare)
             .accessibilityLabel("分享照片")
 
@@ -266,10 +306,14 @@ struct MediaViewer: View {
                     ActionIcon("保存到系统相册", systemImage: "square.and.arrow.down")
                 }
             }
+            .motionToolbarButton(index: 1)
             .disabled(current == nil || isSaving)
             .accessibilityLabel("保存到系统相册")
 
-            if let actions { actions }
+            if let actions {
+                actions
+                    .motionToolbarButton(index: 2)
+            }
         }
         .buttonStyle(CollectionPressStyle())
         .foregroundStyle(.white)
@@ -365,13 +409,19 @@ struct MediaViewer: View {
     }
 
     private func toggleChrome() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-            showsChrome.toggle()
+        let tokens = MotionTokens.shared
+        let next = !showsChrome
+        let anim = next
+            ? tokens.easeOutCurve(duration: tokens.duration(tokens.toolbarSurfaceSettle, for: .toolbar))
+            : tokens.exitAnimation(for: .toolbar, reduceMotion: reduceMotion)
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : anim) {
+            showsChrome = next
         }
     }
 
     private func animate(_ changes: () -> Void) {
-        withAnimation(reduceMotion ? nil : CollectionStyle.spring, changes)
+        let tokens = MotionTokens.shared
+        withAnimation(reduceMotion ? nil : tokens.easeOutCurve(duration: tokens.duration(0.22, for: .preview)), changes)
     }
 
     private func report(_ message: String) {

@@ -8,6 +8,7 @@ struct ContributionCalendarView: View {
     @State private var selectedDayID: String?
     @State private var visibleWeekID: String?
     @State private var selectedYear: Int?
+    @State private var showsYearMenu = false
     @ScaledMetric(relativeTo: .caption) private var scaledTileSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var monthLabelHeight: CGFloat = 15
     @ScaledMetric(relativeTo: .caption2) private var monthLabelWidth: CGFloat = 30
@@ -31,38 +32,129 @@ struct ContributionCalendarView: View {
         selectedYear ?? DashboardDates.calendar.component(.year, from: calendar.endDate)
     }
 
+    private var selectedDay: DashboardContributionDay? {
+        guard let selectedDayID else { return nil }
+        return calendar.days.first { $0.id == selectedDayID }
+    }
+
     var body: some View {
-        if embeddedInForm {
-            VStack(alignment: .leading, spacing: 16) {
-                studioHeader
-
-                calendarGrid
-                    .environment(\.layoutDirection, .leftToRight)
-
-                legendFooter
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            VStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 14) {
-                    if compact {
-                        compactHeader
-                    } else {
-                        fullHeader
-                    }
+        Group {
+            if embeddedInForm {
+                VStack(alignment: .leading, spacing: 16) {
+                    studioHeader
 
                     calendarGrid
                         .environment(\.layoutDirection, .leftToRight)
 
                     legendFooter
                 }
-                .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .collectionSurface(radius: 20)
+            } else {
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if compact {
+                            compactHeader
+                        } else {
+                            fullHeader
+                        }
 
-                if !compact {
-                    recentActivity
+                        calendarGrid
+                            .environment(\.layoutDirection, .leftToRight)
+
+                        legendFooter
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .collectionSurface(radius: 20)
+
+                    if !compact {
+                        recentActivity
+                    }
                 }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            MotionAnchoredMenuOverlay(
+                isPresented: $showsYearMenu,
+                origin: .topTrailing,
+                topInset: embeddedInForm ? 28 : 38,
+                horizontalInset: 0,
+                width: 176
+            ) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MotionMenuSectionHeader(title: "切换年份")
+                        ForEach(availableYears, id: \.self) { year in
+                            MotionMenuRowButton(
+                                title: "\(year) 年",
+                                systemImage: "calendar",
+                                isSelected: displayedYear == year
+                            ) {
+                                Haptics.selection()
+                                showsYearMenu = false
+                                scrollTo(year: year)
+                            }
+                        }
+                        Divider().padding(.vertical, 3)
+                        MotionMenuRowButton(title: "回到最新", systemImage: "arrow.clockwise") {
+                            Haptics.medium()
+                            showsYearMenu = false
+                            selectedYear = nil
+                            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+                                visibleWeekID = calendar.weeks.last?.id
+                            }
+                        }
+                        Link(destination: DashboardService.profileURL) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .frame(width: 18)
+                                Text("在 GitHub 中查看")
+                                    .font(.subheadline)
+                                Spacer()
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                        }
+                    }
+                }
+                .frame(maxHeight: embeddedInForm ? 156 : 260)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let day = selectedDay {
+                MotionTooltipBubble(isVisible: selectedDay != nil, fromTop: false) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.dateFormatter.string(from: day.date))
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(dayCountText(day))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            withAnimation(MotionTokens.shared.exitAnimation(for: .tooltip, reduceMotion: reduceMotion)) {
+                                selectedDayID = nil
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭日期详情")
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                }
+                .id(day.id)
+                .padding(.top, 42)
+                .transition(.opacity)
             }
         }
     }
@@ -314,31 +406,9 @@ struct ContributionCalendarView: View {
     // MARK: - Monochrome Year Capsule
 
     private var yearMenuButton: some View {
-        Menu {
-            Picker("年份", selection: Binding(
-                get: { displayedYear },
-                set: { year in
-                    Haptics.selection()
-                    scrollTo(year: year)
-                }
-            )) {
-                ForEach(availableYears, id: \.self) { year in
-                    Text(verbatim: "\(year) 年").tag(year)
-                }
-            }
-            .pickerStyle(.inline)
-
-            Button("回到最新", systemImage: "arrow.clockwise") {
-                Haptics.medium()
-                selectedYear = nil
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
-                    visibleWeekID = calendar.weeks.last?.id
-                }
-            }
-
-            Link(destination: DashboardService.profileURL) {
-                Label("在 GitHub 中查看", systemImage: "arrow.up.right")
-            }
+        Button {
+            Haptics.light()
+            showsYearMenu.toggle()
         } label: {
             HStack(spacing: 4) {
                 Text(verbatim: "\(displayedYear)")
@@ -346,6 +416,8 @@ struct ContributionCalendarView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(showsYearMenu ? 180 : 0))
+                    .animation(MotionTokens.shared.tooltipAnimation(reduceMotion: reduceMotion), value: showsYearMenu)
             }
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 10)
@@ -365,7 +437,6 @@ struct ContributionCalendarView: View {
             .frame(minHeight: compact ? 28 : 34)
             .contentShape(Rectangle())
         }
-        .menuOrder(.fixed)
         .buttonStyle(.borderless)
         .accessibilityLabel("选择年份，当前为 \(displayedYear) 年")
     }
@@ -470,35 +541,21 @@ struct ContributionCalendarView: View {
                 if let day = week.days[index] {
                     Button {
                         Haptics.selection()
-                        selectedDayID = day.id
+                        withAnimation(MotionTokens.shared.tooltipAnimation(reduceMotion: reduceMotion)) {
+                            selectedDayID = (selectedDayID == day.id ? nil : day.id)
+                        }
                     } label: {
                         RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                             .fill(tileFill(day.level))
                             .overlay {
-                                if selectedDayID == day.id {
-                                    RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
-                                        .strokeBorder(Color.primary, lineWidth: 1.5)
-                                }
+                                RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+                                    .strokeBorder(Color.primary, lineWidth: selectedDayID == day.id ? 1.5 : 0)
                             }
                             .frame(width: tileSize, height: tileSize)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(dayAccessibility(day))
-                    .popover(isPresented: Binding(
-                        get: { selectedDayID == day.id },
-                        set: { if !$0 && selectedDayID == day.id { selectedDayID = nil } }
-                    )) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Self.dateFormatter.string(from: day.date))
-                                .font(.headline)
-                            Text(dayCountText(day))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(16)
-                        .presentationCompactAdaptation(.popover)
-                    }
                 } else {
                     Color.clear.frame(width: tileSize, height: tileSize)
                         .accessibilityHidden(true)

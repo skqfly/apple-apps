@@ -325,10 +325,11 @@ struct AppearanceSettingsScreen: View {
         .appNavigationTitle("外观")
     }
 
+    @MainActor
     private func selectAppearance(_ value: String) {
         guard appearance != value else { return }
         Haptics.selection()
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+        withAnimation(MotionTokens.shared.tabAnimation(reduceMotion: reduceMotion)) {
             appearance = value
         }
     }

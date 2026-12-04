@@ -6,6 +6,7 @@ struct SitePhotoPicker: View {
     let onSelect: ([TalkImage]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.offlineWebsite) private var offlineWebsite
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: [String] = []
 
     private var uniquePhotos: [WebsitePhoto] {
@@ -20,7 +21,8 @@ struct SitePhotoPicker: View {
                     ContentUnavailableView("照片墙还没有图片", systemImage: "photo.on.rectangle", description: Text("可先在照片页导入，或直接从相册选择。"))
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                    ForEach(uniquePhotos) { photo in
+                    ForEach(Array(uniquePhotos.enumerated()), id: \.element.id) { index, photo in
+                        let isChosen = selected.contains(photo.id)
                         Button { toggle(photo.id) } label: {
                             Color.clear.aspectRatio(1, contentMode: .fit)
                                 .overlay {
@@ -34,12 +36,17 @@ struct SitePhotoPicker: View {
                                     }.allowsHitTesting(false)
                                 }
                                 .clipped().clipShape(.rect(cornerRadius: 7)).contentShape(.rect)
+                                .scaleEffect(isChosen && !reduceMotion ? 0.95 : 1.0)
                                 .overlay(alignment: .topTrailing) {
-                                    if let index = selected.firstIndex(of: photo.id) {
-                                        Text("\(index + 1)").font(.caption.bold()).foregroundStyle(Color.appOnAccent).frame(width: 24, height: 24).background(Color.appAccent, in: .circle).padding(6)
+                                    if let pos = selected.firstIndex(of: photo.id) {
+                                        Text("\(pos + 1)").font(.caption.bold()).foregroundStyle(Color.appOnAccent).frame(width: 24, height: 24).background(Color.appAccent, in: .circle).padding(6)
+                                            .transition(.scale(scale: reduceMotion ? 1.0 : 0.72).combined(with: .opacity))
                                     } else { Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.5).frame(width: 24, height: 24).padding(6) }
                                 }
-                        }.buttonStyle(CollectionPressStyle()).accessibilityLabel("选择照片").accessibilityAddTraits(selected.contains(photo.id) ? .isSelected : [])
+                                .animation(MotionTokens.shared.pressAnimation(reduceMotion: reduceMotion), value: isChosen)
+                        }.buttonStyle(CollectionPressStyle())
+                            .motionStaggeredEntrance(index: index)
+                            .accessibilityLabel("选择照片").accessibilityAddTraits(isChosen ? .isSelected : [])
                     }
                 }.padding(12)
             }

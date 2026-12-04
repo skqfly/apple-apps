@@ -788,6 +788,7 @@ private struct MarkdownFormatPanel: View {
                     }
                 }
             }
+            .motionStaggeredEntrance(index: 0, kind: .tabSheet)
 
             // Row 2: Inline styles
             HStack(spacing: 8) {
@@ -807,6 +808,7 @@ private struct MarkdownFormatPanel: View {
                     controller.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
                 }
             }
+            .motionStaggeredEntrance(index: 1, kind: .tabSheet)
 
             // Row 3: Lists & Indentation
             HStack(spacing: 8) {
@@ -817,6 +819,7 @@ private struct MarkdownFormatPanel: View {
                 iconKey("decrease.indent", label: "减少缩进") { controller.shiftIndent(increase: false) }
                 iconKey("increase.indent", label: "增加缩进") { controller.shiftIndent(increase: true) }
             }
+            .motionStaggeredEntrance(index: 2, kind: .tabSheet)
 
             // Row 4: Rich Markdown blocks (Callout, Formula, Collapsible Details, Divider)
             HStack(spacing: 8) {
@@ -861,6 +864,7 @@ private struct MarkdownFormatPanel: View {
                 }
                 .buttonStyle(.plain)
             }
+            .motionStaggeredEntrance(index: 3, kind: .tabSheet)
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
@@ -930,6 +934,7 @@ struct BlogEditorSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var title: String
     @State private var slug: String
@@ -1080,6 +1085,7 @@ struct BlogEditorSheet: View {
         NavigationStack {
             writeCanvas
                 .appPageBackground()
+                .motionBackdropRecede(showsTableAlert || showsCustomAIAlert)
                 .appNavigationTitle(post == nil ? "新建文章" : "编辑文章")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -1149,31 +1155,82 @@ struct BlogEditorSheet: View {
                 } message: {
                     Text("检测到上次编辑未保存的本地恢复草稿，是否立即恢复？")
                 }
-                .alert("插入 Markdown 表格", isPresented: $showsTableAlert) {
-                    TextField("行数（不含表头，默认 3）", text: $tableRowsText)
-                        .keyboardType(.numberPad)
-                    TextField("列数（默认 3）", text: $tableColsText)
-                        .keyboardType(.numberPad)
-                    Button("插入") {
-                        editorController.insertTable(
-                            rows: Int(tableRowsText) ?? 3,
-                            columns: Int(tableColsText) ?? 3
-                        )
+                .overlay {
+                    MotionCenteredPanelOverlay(
+                        isPresented: $showsTableAlert,
+                        title: "插入 Markdown 表格",
+                        message: "指定需要生成的表格行数与列数。"
+                    ) {
+                        VStack(spacing: 10) {
+                            TextField("行数（不含表头，默认 3）", text: $tableRowsText)
+                                .keyboardType(.numberPad)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            TextField("列数（默认 3）", text: $tableColsText)
+                                .keyboardType(.numberPad)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            HStack(spacing: 10) {
+                                Button("取消") { showsTableAlert = false }
+                                    .contentActionStyle(.standard, size: .medium)
+                                    .frame(maxWidth: .infinity)
+                                Button("插入") {
+                                    editorController.insertTable(
+                                        rows: Int(tableRowsText) ?? 3,
+                                        columns: Int(tableColsText) ?? 3
+                                    )
+                                    showsTableAlert = false
+                                }
+                                .contentActionStyle(.prominent, size: .medium)
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
                     }
-                    Button("取消", role: .cancel) { }
-                } message: {
-                    Text("指定需要生成的表格行数与列数。")
                 }
-                .alert("AI 自定义指令", isPresented: $showsCustomAIAlert) {
-                    TextField("例如：改写为更简洁的技术表达", text: $customAIInstruction)
-                    Button("生成") {
-                        let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-                        customAIInstruction = ""
-                        if !instruction.isEmpty { runCustomAI(instruction: instruction) }
+                .overlay {
+                    MotionCenteredPanelOverlay(
+                        isPresented: $showsCustomAIAlert,
+                        title: "AI 自定义指令",
+                        message: editorController.selectionLength > 0
+                            ? "将作用于当前选中的文字，确认后替换所选内容。"
+                            : "以全文为参考，确认后插入到光标位置。"
+                    ) {
+                        VStack(spacing: 12) {
+                            TextField("例如：改写为更简洁的技术表达", text: $customAIInstruction)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            HStack(spacing: 10) {
+                                Button("取消") {
+                                    customAIInstruction = ""
+                                    showsCustomAIAlert = false
+                                }
+                                .contentActionStyle(.standard, size: .medium)
+                                .frame(maxWidth: .infinity)
+
+                                Button("生成") {
+                                    let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    customAIInstruction = ""
+                                    showsCustomAIAlert = false
+                                    if !instruction.isEmpty { runCustomAI(instruction: instruction) }
+                                }
+                                .contentActionStyle(.prominent, size: .medium)
+                                .disabled(customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
                     }
-                    Button("取消", role: .cancel) { customAIInstruction = "" }
-                } message: {
-                    Text(editorController.selectionLength > 0 ? "将作用于当前选中的文字，确认后替换所选内容。" : "以全文为参考，确认后插入到光标位置。")
                 }
                 .photosPicker(isPresented: $showsInlinePhotoSheet, selection: $inlineImagePickerItem, matching: .images)
                 .sheet(isPresented: $showsSitePhotoInlinePicker) {
@@ -1413,14 +1470,17 @@ struct BlogEditorSheet: View {
                     buildFormatInputView()
                 }
             }
+            .motionToolbarButton(index: 0)
 
             dockButton(symbol: "checklist", label: "核对清单") {
                 editorController.toggleListMarker("- [ ] ")
             }
+            .motionToolbarButton(index: 1)
 
             dockButton(symbol: "tablecells", label: "插入表格") {
                 showsTableAlert = true
             }
+            .motionToolbarButton(index: 2)
 
             Menu {
                 Button {
@@ -1449,6 +1509,7 @@ struct BlogEditorSheet: View {
             } label: {
                 dockIconView(symbol: "paperclip", activePill: false)
             }
+            .motionToolbarButton(index: 3)
             .accessibilityLabel("插入媒体与代码块")
 
             Menu {
@@ -1456,21 +1517,25 @@ struct BlogEditorSheet: View {
             } label: {
                 dockIconView(symbol: "sparkles", activePill: false)
             }
+            .motionToolbarButton(index: 4)
             .accessibilityLabel("AI 写作助手")
 
             dockButton(symbol: "eye", label: "预览文章") {
                 openAnchoredPreview()
             }
+            .motionToolbarButton(index: 5)
             .accessibilityIdentifier("blog-editor-preview")
 
             dockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘") {
                 editorController.dismissKeyboard()
             }
+            .motionToolbarButton(index: 6)
             #endif
         }
         .padding(.horizontal, 10)
         .frame(height: 50)
         .liquidGlassCapsule(interactive: true)
+        .motionFloatingToolbar(fromBottom: true)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
     }
@@ -1491,8 +1556,13 @@ struct BlogEditorSheet: View {
             .background {
                 if activePill {
                     Capsule().fill(Color.adaptiveAccent(colorScheme))
+                        .transition(.scale(scale: 0.86).combined(with: .opacity))
                 }
             }
+            .animation(
+                MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.20, for: .toolbar)),
+                value: activePill
+            )
             .frame(maxWidth: .infinity)
             .frame(height: 44)
             .contentShape(Rectangle())
@@ -1893,6 +1963,7 @@ private struct BlogArticlePreviewSheet: View {
                         Haptics.light()
                         viewingCover = true
                     }
+                    .motionSheetContent(index: 0)
                 }
                 .onAppear {
                     guard !didAnchorScroll else { return }
@@ -2073,11 +2144,16 @@ private struct BlogArticleInfoSheet: View {
         NavigationStack {
             Form {
                 publishingSection
+                    .motionSheetContent(index: 0)
                 summarySection
+                    .motionSheetContent(index: 1)
                 tagsSection
+                    .motionSheetContent(index: 2)
                 coverSection
+                    .motionSheetContent(index: 3)
                 if isNewArticle {
                     templatesSection
+                        .motionSheetContent(index: 4)
                 }
             }
             .formStyle(.grouped)

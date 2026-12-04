@@ -17,8 +17,11 @@ struct TalksScreen: View {
     @State private var viewingSourceID: String?
     @State private var deleting: TalkPost?
     @State private var notice: String?
+    @State private var noticeTask: Task<Void, Never>?
     @State private var statusFilter: ContentStatusFilter?
     @State private var selectedTag: String?
+    @State private var showsFilterMenu = false
+    @State private var showsTagSubmenu = false
     @Namespace private var imageZoom
 
     init(store: TalksStore, pending: PendingChangesStore, photos: PhotoLibraryStore,
@@ -87,6 +90,7 @@ struct TalksScreen: View {
         List {
             if hasActiveFilter {
                 activeFilterBar
+                    .transition(.motionChip(reduceMotion: reduceMotion))
                     .listRowInsets(EdgeInsets(top: 2, leading: 18, bottom: 4, trailing: 18))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -94,20 +98,8 @@ struct TalksScreen: View {
 
             if let progress = pending.publishProgress {
                 PublishProgressBanner(progress: progress)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
                     .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 6, trailing: 18))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
-            if let notice {
-                Text(notice)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .liquidGlassCapsule(interactive: false)
-                    .frame(maxWidth: .infinity)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
@@ -129,8 +121,9 @@ struct TalksScreen: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(posts) { post in
+                ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
                     talkRow(for: post)
+                        .motionStaggeredEntrance(index: index)
                 }
             }
         }
@@ -139,6 +132,27 @@ struct TalksScreen: View {
         .environment(\.defaultMinListRowHeight, 10)
         .appPageBackground()
         .appLargeNavigationTitle("说说")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let notice {
+                Text(notice)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .liquidGlassCapsule(interactive: false)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+            }
+        }
+        .overlay {
+            talkFilterMenuOverlay
+        }
+        .onChange(of: showsFilterMenu) { _, open in
+            if !open { showsTagSubmenu = false }
+        }
+        .onDisappear { noticeTask?.cancel() }
         .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索说说或 #标签")
         .toolbar { composeToolbar }
         .sheet(isPresented: $composer) {
@@ -401,6 +415,7 @@ struct TalksScreen: View {
             .background(Color.adaptiveAccent(colorScheme), in: Capsule())
         }
         .buttonStyle(CollectionPressStyle())
+        .transition(.motionChip(reduceMotion: reduceMotion))
         .accessibilityLabel("移除筛选：\(title)")
     }
 
@@ -428,65 +443,9 @@ struct TalksScreen: View {
     }
 
     private var filterMenu: some View {
-        Menu {
-            Section("筛选状态") {
-                statusMenuButton(
-                    nil,
-                    title: "全部",
-                    count: allCount,
-                    systemImage: "square.grid.2x2",
-                    identifier: "talk-filter-all"
-                )
-                statusMenuButton(
-                    .published,
-                    title: ContentStatusFilter.published.title,
-                    count: publishedCount,
-                    systemImage: "checkmark.circle",
-                    identifier: "talk-filter-published"
-                )
-                statusMenuButton(
-                    .unpublished,
-                    title: ContentStatusFilter.unpublished.title,
-                    count: unpublishedCount,
-                    systemImage: "doc.badge.clock",
-                    identifier: "talk-filter-unpublished"
-                )
-            }
-
-            if !allTags.isEmpty {
-                Section("标签") {
-                    Menu {
-                        tagMenuButton(
-                            nil,
-                            title: "全部标签",
-                            systemImage: "tag"
-                        )
-
-                        ForEach(allTags, id: \.self) { tag in
-                            tagMenuButton(
-                                tag,
-                                title: "#\(tag)（\(talkCount(withTag: tag))）",
-                                systemImage: "number"
-                            )
-                        }
-                    } label: {
-                        Label(
-                            selectedTag.map { "#\($0)（\(talkCount(withTag: $0))）" } ?? "全部标签",
-                            systemImage: "number"
-                        )
-                    }
-                }
-            }
-
-            if hasActiveFilter {
-                Section {
-                    Button(role: .destructive) {
-                        clearFilters()
-                    } label: {
-                        Label("清除全部筛选", systemImage: "xmark.circle")
-                    }
-                }
-            }
+        Button {
+            Haptics.light()
+            showsFilterMenu.toggle()
         } label: {
             ToolbarActionIcon(
                 "筛选说说",
@@ -499,6 +458,75 @@ struct TalksScreen: View {
         .accessibilityIdentifier("talk-filter-menu")
     }
 
+    private var talkFilterMenuOverlay: some View {
+        MotionAnchoredMenuOverlay(
+            isPresented: $showsFilterMenu,
+            origin: .topTrailing,
+            topInset: 6,
+            horizontalInset: 16,
+            width: 232
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    MotionMenuSectionHeader(title: "筛选状态")
+                    statusMenuButton(
+                        nil,
+                        title: "全部",
+                        count: allCount,
+                        systemImage: "square.grid.2x2",
+                        identifier: "talk-filter-all"
+                    )
+                    statusMenuButton(
+                        .published,
+                        title: ContentStatusFilter.published.title,
+                        count: publishedCount,
+                        systemImage: "checkmark.circle",
+                        identifier: "talk-filter-published"
+                    )
+                    statusMenuButton(
+                        .unpublished,
+                        title: ContentStatusFilter.unpublished.title,
+                        count: unpublishedCount,
+                        systemImage: "doc.badge.clock",
+                        identifier: "talk-filter-unpublished"
+                    )
+
+                    if !allTags.isEmpty {
+                        Divider().padding(.vertical, 3)
+                        MotionMenuSectionHeader(title: "标签")
+                        MotionMenuRowButton(
+                            title: selectedTag.map { "#\($0)（\(talkCount(withTag: $0))）" } ?? "全部标签",
+                            systemImage: "number",
+                            trailingChevron: true,
+                            chevronExpanded: showsTagSubmenu
+                        ) {
+                            Haptics.selection()
+                            showsTagSubmenu.toggle()
+                        }
+                        MotionSubmenuReveal(isExpanded: showsTagSubmenu, opensToLeft: true) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                tagMenuButton(nil, title: "全部标签", systemImage: "tag")
+                                ForEach(allTags, id: \.self) { tag in
+                                    tagMenuButton(tag, title: "#\(tag)（\(talkCount(withTag: tag))）", systemImage: "number")
+                                }
+                            }
+                            .padding(.leading, 12)
+                        }
+                    }
+
+                    if hasActiveFilter {
+                        Divider().padding(.vertical, 3)
+                        MotionMenuRowButton(title: "清除全部筛选", systemImage: "xmark.circle", isDestructive: true) {
+                            showsFilterMenu = false
+                            clearFilters()
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 380)
+        }
+    }
+
     private func statusMenuButton(
         _ target: ContentStatusFilter?,
         title: String,
@@ -507,20 +535,20 @@ struct TalksScreen: View {
         identifier: String
     ) -> some View {
         let isSelected = statusFilter == target
-        return Button {
+        return MotionMenuRowButton(
+            title: "\(title)（\(count)）",
+            systemImage: systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 if let target {
                     statusFilter = (statusFilter == target ? nil : target)
                 } else {
                     statusFilter = nil
                 }
             }
-        } label: {
-            Label(
-                "\(title)（\(count)）",
-                systemImage: isSelected ? "checkmark" : systemImage
-            )
         }
         .accessibilityIdentifier(identifier)
     }
@@ -536,20 +564,20 @@ struct TalksScreen: View {
         } else {
             isSelected = selectedTag == nil
         }
-        return Button {
+        return MotionMenuRowButton(
+            title: title,
+            systemImage: systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 if let target {
                     selectedTag = isSelected ? nil : target
                 } else {
                     selectedTag = nil
                 }
             }
-        } label: {
-            Label(
-                title,
-                systemImage: isSelected ? "checkmark" : systemImage
-            )
         }
     }
 
@@ -566,11 +594,12 @@ struct TalksScreen: View {
     }
 
     private func showNotice(_ text: String) {
-        withAnimation(.snappy(duration: 0.25)) { notice = text }
-        Task {
+        noticeTask?.cancel()
+        withAnimation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion)) { notice = text }
+        noticeTask = Task {
             try? await Task.sleep(nanoseconds: 3_500_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy(duration: 0.25)) {
+            withAnimation(MotionTokens.shared.exitAnimation(for: .toast, reduceMotion: reduceMotion)) {
                 if notice == text { notice = nil }
             }
         }

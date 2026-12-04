@@ -26,6 +26,7 @@ struct PhotosScreen: View {
     @State private var hoveredPhotoID: String?
     @State private var isSelecting = false
     @State private var selectedPhotoIDs: Set<String> = []
+    @State private var showsFilterMenu = false
     @Namespace private var photoZoom
 
     private var layout: PhotoWallLayout {
@@ -141,24 +142,28 @@ struct PhotosScreen: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !isSelecting && statusFilter != .all {
                         activeFilterBar
+                            .transition(.motionChip(reduceMotion: reduceMotion))
                     }
 
                     if let progress = pending.publishProgress {
                         PublishProgressBanner(progress: progress)
                             .padding(.horizontal, AppPageLayout.horizontalInset)
                             .padding(.vertical, 6)
+                            .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
                     }
 
                     if let error = store.error {
                         errorNotice(error)
                             .padding(.horizontal, AppPageLayout.horizontalInset)
                             .padding(.vertical, 6)
+                            .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
                     }
 
                     if isBusy {
                         importingNotice
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
+                            .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
                     }
 
                     photoWallContent
@@ -171,8 +176,11 @@ struct PhotosScreen: View {
                     hoveredID: $hoveredPhotoID,
                     library: library
                 ))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: displayedWebsitePhotos.map(\.id))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: layout)
+                .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: displayedWebsitePhotos.map(\.id))
+                .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: layout)
+                .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: isBusy)
+                .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: pending.publishProgress != nil)
+                .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: statusFilter)
             }
             .onChange(of: scrollPhotoID) { _, id in
                 guard let id else { return }
@@ -229,11 +237,36 @@ struct PhotosScreen: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
-                .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                .transition(.motionToast(edge: .bottom, reduceMotion: reduceMotion))
+            }
+        }
+        .overlay {
+            MotionAnchoredMenuOverlay(
+                isPresented: $showsFilterMenu,
+                origin: .topTrailing,
+                topInset: 6,
+                horizontalInset: 16,
+                width: 220
+            ) {
+                MotionMenuSectionHeader(title: "筛选状态")
+                statusMenuButton(.all, count: allCount)
+                statusMenuButton(.published, count: publishedCount)
+                statusMenuButton(.unpublished, count: unpublishedCount)
+
+                Divider().padding(.vertical, 3)
+
+                MotionMenuSectionHeader(title: "视图布局")
+                layoutMenuButton(.standard)
+                layoutMenuButton(.gallery)
             }
         }
         .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: isSelecting)
+        .animation(
+            isSelecting
+                ? MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(MotionTokens.shared.toolbarButtonDuration, for: .toolbar))
+                : MotionTokens.shared.exitAnimation(for: .toolbar, reduceMotion: reduceMotion),
+            value: isSelecting
+        )
         .onChange(of: statusFilter) { _, _ in
             if isSelecting { exitSelection() }
         }
@@ -283,17 +316,9 @@ struct PhotosScreen: View {
     }
 
     private var filterLayoutMenu: some View {
-        Menu {
-            Section("筛选状态") {
-                statusMenuButton(.all, count: allCount)
-                statusMenuButton(.published, count: publishedCount)
-                statusMenuButton(.unpublished, count: unpublishedCount)
-            }
-
-            Section("视图布局") {
-                layoutMenuButton(.standard)
-                layoutMenuButton(.gallery)
-            }
+        Button {
+            Haptics.light()
+            showsFilterMenu.toggle()
         } label: {
             ToolbarActionIcon(
                 "筛选与视图",
@@ -308,32 +333,32 @@ struct PhotosScreen: View {
 
     private func statusMenuButton(_ option: PhotoStatusFilter, count: Int) -> some View {
         let isSelected = statusFilter == option
-        return Button {
+        return MotionMenuRowButton(
+            title: "\(option.title)（\(count)）",
+            systemImage: option.systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 statusFilter = option
             }
-        } label: {
-            Label(
-                "\(option.title)（\(count)）",
-                systemImage: isSelected ? "checkmark" : option.systemImage
-            )
         }
         .accessibilityIdentifier("content-status-\(option.rawValue)")
     }
 
     private func layoutMenuButton(_ option: PhotoWallLayout) -> some View {
         let isSelected = layout == option
-        return Button {
+        return MotionMenuRowButton(
+            title: option.title,
+            systemImage: option.systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 wallLayoutRaw = option.rawValue
             }
-        } label: {
-            Label(
-                option.title,
-                systemImage: isSelected ? "checkmark" : option.systemImage
-            )
         }
         .accessibilityIdentifier("photo-layout-\(option.rawValue)")
     }
@@ -449,9 +474,10 @@ struct PhotosScreen: View {
                     .padding(.top, index == 0 ? 4 : 20)
 
                 LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
-                    ForEach(section.items) { item in
+                    ForEach(Array(section.items.enumerated()), id: \.element.id) { itemIndex, item in
                         wallItemCell(item)
                             .id(item.id)
+                            .motionStaggeredEntrance(index: index == 0 ? itemIndex : 8)
                     }
                 }
                 .padding(.horizontal, gridHorizontalInset)
@@ -824,6 +850,7 @@ struct PhotosScreen: View {
                         isEnabled: canBatchPublish,
                         action: publishSelected
                     )
+                    .motionToolbarButton(index: 0)
                 }
 
                 if showsUnpublish {
@@ -834,6 +861,7 @@ struct PhotosScreen: View {
                         isEnabled: canBatchUnpublish,
                         action: unpublishSelected
                     )
+                    .motionToolbarButton(index: 1)
                 }
 
                 Rectangle()
@@ -849,10 +877,12 @@ struct PhotosScreen: View {
                     isEnabled: hasSelection,
                     action: trashSelected
                 )
+                .motionToolbarButton(index: 2)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
+        .motionFloatingToolbar(fromBottom: true)
         .padding(.bottom, 10)
     }
 

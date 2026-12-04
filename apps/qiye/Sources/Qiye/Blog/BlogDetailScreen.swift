@@ -311,6 +311,7 @@ struct BlogDetailScreen: View {
     @State private var showingEditor = false
     @State private var confirmsTrash = false
     @State private var notice: String?
+    @State private var noticeTask: Task<Void, Never>?
     @Namespace private var articleImageZoom
 
     private struct ArticleMediaGallery: Identifiable {
@@ -333,18 +334,6 @@ struct BlogDetailScreen: View {
         let blocks = MarkdownBlock.parse(active.body)
         ScrollView {
             VStack(spacing: 0) {
-                if let notice {
-                    Text(notice)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .liquidGlassCapsule(interactive: false)
-                        .padding(.top, 8)
-                        .padding(.horizontal, AppPageLayout.horizontalInset)
-                        .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
-                }
-
                 ArticleEditorialView(
                     post: active,
                     blocks: blocks,
@@ -363,6 +352,21 @@ struct BlogDetailScreen: View {
         }
         .appPageBackground()
         .appNavigationTitle("博客")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let notice {
+                Text(notice)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .liquidGlassCapsule(interactive: false)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+                    .padding(.horizontal, AppPageLayout.horizontalInset)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+            }
+        }
+        .onDisappear { noticeTask?.cancel() }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let library {
@@ -491,13 +495,14 @@ struct BlogDetailScreen: View {
     }
 
     private func showNotice(_ text: String) {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+        noticeTask?.cancel()
+        withAnimation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion)) {
             notice = text
         }
-        Task {
+        noticeTask = Task {
             try? await Task.sleep(nanoseconds: 3_500_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            withAnimation(MotionTokens.shared.exitAnimation(for: .toast, reduceMotion: reduceMotion)) {
                 if notice == text { notice = nil }
             }
         }

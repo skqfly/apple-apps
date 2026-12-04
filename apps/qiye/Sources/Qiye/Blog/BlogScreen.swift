@@ -19,6 +19,10 @@ struct BlogScreen: View {
     @State private var showingNewCategoryAlert = false
     @State private var newCategoryInput = ""
     @State private var notice: String?
+    @State private var noticeTask: Task<Void, Never>?
+    @State private var showsFilterMenu = false
+    @State private var showsCategorySubmenu = false
+    @State private var showsTagSubmenu = false
     @Namespace private var articleTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -127,6 +131,7 @@ struct BlogScreen: View {
         List {
             if hasActiveFilter {
                 activeFilterBar
+                    .transition(.motionChip(reduceMotion: reduceMotion))
                     .listRowInsets(EdgeInsets(top: 2, leading: AppPageLayout.horizontalInset, bottom: 4, trailing: AppPageLayout.horizontalInset))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -134,20 +139,8 @@ struct BlogScreen: View {
 
             if let progress = pending.publishProgress {
                 PublishProgressBanner(progress: progress)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
                     .listRowInsets(EdgeInsets(top: 4, leading: AppPageLayout.horizontalInset, bottom: 6, trailing: AppPageLayout.horizontalInset))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
-            if let notice {
-                Text(notice)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .liquidGlassCapsule(interactive: false)
-                    .frame(maxWidth: .infinity)
-                    .listRowInsets(EdgeInsets(top: 2, leading: AppPageLayout.horizontalInset, bottom: 6, trailing: AppPageLayout.horizontalInset))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
@@ -175,8 +168,9 @@ struct BlogScreen: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(posts) { post in
+                ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
                     articleRow(for: post)
+                        .motionStaggeredEntrance(index: index)
                 }
             }
         }
@@ -184,7 +178,73 @@ struct BlogScreen: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 10)
         .appPageBackground()
+        .motionBackdropRecede(showingNewCategoryAlert)
         .appLargeNavigationTitle("博客")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let notice {
+                Text(notice)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .liquidGlassCapsule(interactive: false)
+                    .padding(.horizontal, AppPageLayout.horizontalInset)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+            }
+        }
+        .overlay {
+            blogFilterMenuOverlay
+        }
+        .overlay {
+            MotionCenteredPanelOverlay(
+                isPresented: $showingNewCategoryAlert,
+                title: "新建分类",
+                message: "新分类会保存到本地，可在文章编辑与筛选菜单中直接使用。"
+            ) {
+                VStack(spacing: 12) {
+                    TextField("输入分类名称", text: $newCategoryInput)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .submitLabel(.done)
+                        .onSubmit {
+                            createCategoryFromInput()
+                            showingNewCategoryAlert = false
+                        }
+
+                    HStack(spacing: 10) {
+                        Button("取消") {
+                            newCategoryInput = ""
+                            showingNewCategoryAlert = false
+                        }
+                        .contentActionStyle(.standard, size: .medium)
+                        .frame(maxWidth: .infinity)
+
+                        Button("创建") {
+                            createCategoryFromInput()
+                            showingNewCategoryAlert = false
+                        }
+                        .contentActionStyle(.prominent, size: .medium)
+                        .disabled(newCategoryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .onChange(of: showsFilterMenu) { _, open in
+            if !open {
+                showsCategorySubmenu = false
+                showsTagSubmenu = false
+            }
+        }
+        .onDisappear {
+            noticeTask?.cancel()
+        }
         .searchable(
             text: Binding(get: { store.query }, set: { store.query = $0 }),
             placement: .navigationBarDrawer(displayMode: .always),
@@ -233,17 +293,6 @@ struct BlogScreen: View {
                 store.reloadCustomCategories()
                 showNotice(state == .published ? "已更新文章并加入发布队列，可在首页一键推送" : "已保存修改到未发表草稿")
             }
-        }
-        .alert("新建分类", isPresented: $showingNewCategoryAlert) {
-            TextField("输入分类名称", text: $newCategoryInput)
-            Button("取消", role: .cancel) {
-                newCategoryInput = ""
-            }
-            Button("创建") {
-                createCategoryFromInput()
-            }
-        } message: {
-            Text("新分类会保存到本地，可在文章编辑与筛选菜单中直接使用。")
         }
         .alert(
             "移到回收站？",
@@ -442,102 +491,9 @@ struct BlogScreen: View {
     }
 
     private var filterMenu: some View {
-        Menu {
-            Section("筛选状态") {
-                statusMenuButton(
-                    nil,
-                    title: "全部",
-                    count: allCount,
-                    systemImage: "square.grid.2x2",
-                    identifier: "blog-filter-all"
-                )
-                statusMenuButton(
-                    .published,
-                    title: ContentStatusFilter.published.title,
-                    count: publishedCount,
-                    systemImage: "checkmark.circle",
-                    identifier: "blog-filter-published"
-                )
-                statusMenuButton(
-                    .unpublished,
-                    title: ContentStatusFilter.unpublished.title,
-                    count: unpublishedCount,
-                    systemImage: "doc.badge.clock",
-                    identifier: "blog-filter-unpublished"
-                )
-            }
-
-            Section("文章分类") {
-                Menu {
-                    categoryMenuButton(
-                        nil,
-                        title: "全部分类（\(allCount)）",
-                        systemImage: "square.grid.2x2"
-                    )
-
-                    ForEach(categories, id: \.self) { value in
-                        categoryMenuButton(
-                            value,
-                            title: "\(value)（\(postCount(inCategory: value))）",
-                            systemImage: "folder"
-                        )
-                    }
-                } label: {
-                    Label(
-                        category.map { "\($0)（\(postCount(inCategory: $0))）" } ?? "全部分类（\(allCount)）",
-                        systemImage: "folder"
-                    )
-                }
-
-                Button {
-                    Haptics.light()
-                    newCategoryInput = ""
-                    showingNewCategoryAlert = true
-                } label: {
-                    Label("新建分类…", systemImage: "folder.badge.plus")
-                }
-                .accessibilityIdentifier("blog-add-category")
-            }
-
-            if !allTags.isEmpty {
-                Section("标签") {
-                    Menu {
-                        tagMenuButton(
-                            nil,
-                            title: "全部标签",
-                            systemImage: "tag"
-                        )
-
-                        ForEach(allTags, id: \.self) { tag in
-                            tagMenuButton(
-                                tag,
-                                title: "#\(tag)（\(postCount(withTag: tag))）",
-                                systemImage: "number"
-                            )
-                        }
-                    } label: {
-                        Label(
-                            selectedTag.map { "#\($0)（\(postCount(withTag: $0))）" } ?? "全部标签",
-                            systemImage: "number"
-                        )
-                    }
-                }
-            }
-
-            Section("排序") {
-                sortMenuButton(newest: true, title: "最新优先", systemImage: "arrow.down")
-                sortMenuButton(newest: false, title: "最早优先", systemImage: "arrow.up")
-            }
-
-            if hasActiveFilter {
-                Section {
-                    Button(role: .destructive) {
-                        clearFilters()
-                    } label: {
-                        Label("清除全部筛选", systemImage: "xmark.circle")
-                    }
-                }
-            }
+        Button {
+            Haptics.light()
+            showsFilterMenu.toggle()
         } label: {
             ToolbarActionIcon(
                 "筛选与排序",
@@ -550,6 +506,111 @@ struct BlogScreen: View {
         .accessibilityIdentifier("blog-filter-menu")
     }
 
+    private var blogFilterMenuOverlay: some View {
+        MotionAnchoredMenuOverlay(
+            isPresented: $showsFilterMenu,
+            origin: .topTrailing,
+            topInset: 6,
+            horizontalInset: 16,
+            width: 244
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    MotionMenuSectionHeader(title: "筛选状态")
+                    statusMenuButton(
+                        nil,
+                        title: "全部",
+                        count: allCount,
+                        systemImage: "square.grid.2x2",
+                        identifier: "blog-filter-all"
+                    )
+                    statusMenuButton(
+                        .published,
+                        title: ContentStatusFilter.published.title,
+                        count: publishedCount,
+                        systemImage: "checkmark.circle",
+                        identifier: "blog-filter-published"
+                    )
+                    statusMenuButton(
+                        .unpublished,
+                        title: ContentStatusFilter.unpublished.title,
+                        count: unpublishedCount,
+                        systemImage: "doc.badge.clock",
+                        identifier: "blog-filter-unpublished"
+                    )
+
+                    Divider().padding(.vertical, 3)
+
+                    MotionMenuSectionHeader(title: "文章分类")
+                    MotionMenuRowButton(
+                        title: category.map { "\($0)（\(postCount(inCategory: $0))）" } ?? "全部分类（\(allCount)）",
+                        systemImage: "folder",
+                        trailingChevron: true,
+                        chevronExpanded: showsCategorySubmenu
+                    ) {
+                        Haptics.selection()
+                        showsCategorySubmenu.toggle()
+                    }
+                    MotionSubmenuReveal(isExpanded: showsCategorySubmenu, opensToLeft: true) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            categoryMenuButton(nil, title: "全部分类（\(allCount)）", systemImage: "square.grid.2x2")
+                            ForEach(categories, id: \.self) { value in
+                                categoryMenuButton(value, title: "\(value)（\(postCount(inCategory: value))）", systemImage: "folder")
+                            }
+                        }
+                        .padding(.leading, 12)
+                    }
+
+                    MotionMenuRowButton(title: "新建分类…", systemImage: "folder.badge.plus") {
+                        Haptics.light()
+                        showsFilterMenu = false
+                        newCategoryInput = ""
+                        showingNewCategoryAlert = true
+                    }
+                    .accessibilityIdentifier("blog-add-category")
+
+                    if !allTags.isEmpty {
+                        Divider().padding(.vertical, 3)
+                        MotionMenuSectionHeader(title: "标签")
+                        MotionMenuRowButton(
+                            title: selectedTag.map { "#\($0)（\(postCount(withTag: $0))）" } ?? "全部标签",
+                            systemImage: "number",
+                            trailingChevron: true,
+                            chevronExpanded: showsTagSubmenu
+                        ) {
+                            Haptics.selection()
+                            showsTagSubmenu.toggle()
+                        }
+                        MotionSubmenuReveal(isExpanded: showsTagSubmenu, opensToLeft: true) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                tagMenuButton(nil, title: "全部标签", systemImage: "tag")
+                                ForEach(allTags, id: \.self) { tag in
+                                    tagMenuButton(tag, title: "#\(tag)（\(postCount(withTag: tag))）", systemImage: "number")
+                                }
+                            }
+                            .padding(.leading, 12)
+                        }
+                    }
+
+                    Divider().padding(.vertical, 3)
+
+                    MotionMenuSectionHeader(title: "排序")
+                    sortMenuButton(newest: true, title: "最新优先", systemImage: "arrow.down")
+                    sortMenuButton(newest: false, title: "最早优先", systemImage: "arrow.up")
+
+                    if hasActiveFilter {
+                        Divider().padding(.vertical, 3)
+                        MotionMenuRowButton(title: "清除全部筛选", systemImage: "xmark.circle", isDestructive: true) {
+                            showsFilterMenu = false
+                            clearFilters()
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 420)
+        }
+    }
+
     private func statusMenuButton(
         _ target: ContentStatusFilter?,
         title: String,
@@ -558,20 +619,20 @@ struct BlogScreen: View {
         identifier: String
     ) -> some View {
         let isSelected = statusFilter == target
-        return Button {
+        return MotionMenuRowButton(
+            title: "\(title)（\(count)）",
+            systemImage: systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 if let target {
                     statusFilter = (statusFilter == target ? nil : target)
                 } else {
                     statusFilter = nil
                 }
             }
-        } label: {
-            Label(
-                "\(title)（\(count)）",
-                systemImage: isSelected ? "checkmark" : systemImage
-            )
         }
         .accessibilityIdentifier(identifier)
     }
@@ -587,20 +648,20 @@ struct BlogScreen: View {
         } else {
             isSelected = category == nil
         }
-        return Button {
+        return MotionMenuRowButton(
+            title: title,
+            systemImage: systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 if let target {
                     category = isSelected ? nil : target
                 } else {
                     category = nil
                 }
             }
-        } label: {
-            Label(
-                title,
-                systemImage: isSelected ? "checkmark" : systemImage
-            )
         }
     }
 
@@ -615,20 +676,20 @@ struct BlogScreen: View {
         } else {
             isSelected = selectedTag == nil
         }
-        return Button {
+        return MotionMenuRowButton(
+            title: title,
+            systemImage: systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 if let target {
                     selectedTag = isSelected ? nil : target
                 } else {
                     selectedTag = nil
                 }
             }
-        } label: {
-            Label(
-                title,
-                systemImage: isSelected ? "checkmark" : systemImage
-            )
         }
     }
 
@@ -638,16 +699,16 @@ struct BlogScreen: View {
         systemImage: String
     ) -> some View {
         let isSelected = newestFirst == newest
-        return Button {
+        return MotionMenuRowButton(
+            title: title,
+            systemImage: systemImage,
+            isSelected: isSelected
+        ) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            showsFilterMenu = false
+            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
                 newestFirst = newest
             }
-        } label: {
-            Label(
-                title,
-                systemImage: isSelected ? "checkmark" : systemImage
-            )
         }
     }
 
@@ -727,6 +788,7 @@ struct BlogScreen: View {
             .background(Color.adaptiveAccent(colorScheme), in: Capsule())
         }
         .buttonStyle(CollectionPressStyle())
+        .transition(.motionChip(reduceMotion: reduceMotion))
         .accessibilityLabel("移除筛选：\(title)")
     }
 
@@ -788,13 +850,14 @@ struct BlogScreen: View {
     }
 
     private func showNotice(_ text: String) {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+        noticeTask?.cancel()
+        withAnimation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion)) {
             notice = text
         }
-        Task {
+        noticeTask = Task {
             try? await Task.sleep(nanoseconds: 3_500_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            withAnimation(MotionTokens.shared.exitAnimation(for: .toast, reduceMotion: reduceMotion)) {
                 if notice == text { notice = nil }
             }
         }

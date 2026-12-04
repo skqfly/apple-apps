@@ -20,6 +20,7 @@ struct AIResultSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var output = ""
     @State private var isStreaming = true
@@ -33,10 +34,20 @@ struct AIResultSheet: View {
 
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
 
+    private var statusStateKey: String {
+        if isStreaming { return "streaming" }
+        if errorMessage != nil { return "error" }
+        if copied { return "copied" }
+        return trimmedOutput.isEmpty ? "empty" : "done"
+    }
+
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 statusRow
+                    .id(statusStateKey)
+                    .transition(.motionInlineSwap(reduceMotion: reduceMotion))
+                    .motionSheetContent(index: 0)
 
                 Group {
                     if isStreaming {
@@ -54,19 +65,27 @@ struct AIResultSheet: View {
                                 proxy.scrollTo("ai-stream-tail", anchor: .bottom)
                             }
                         }
+                        .transition(.opacity)
                     } else {
                         TextEditor(text: $output)
                             .scrollContentBackground(.hidden)
                             .font(.body)
                             .lineSpacing(5)
                             .padding(10)
+                            .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .collectionSurface(radius: 18)
+                .motionSheetContent(index: 1)
 
                 actionBar
+                    .id(isStreaming ? "bar-streaming" : "bar-ready")
+                    .transition(.motionInlineSwap(reduceMotion: reduceMotion))
+                    .motionSheetContent(index: 2)
             }
+            .animation(MotionTokens.shared.tabAnimation(reduceMotion: reduceMotion), value: statusStateKey)
+            .animation(MotionTokens.shared.tabAnimation(reduceMotion: reduceMotion), value: isStreaming)
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 14)

@@ -106,6 +106,19 @@ private func encoded(_ object: Any) throws -> Data {
         try check(reopenedSnapshots.photos(in: .published).first == latestPhoto, "bundled photo overwrote persisted record")
         reopenedSnapshots.syncTalks([staleTalk], authoritative: true)
         try check(reopenedSnapshots.talks(in: .published).first == staleTalk, "fresh network snapshot was ignored")
+        try check(reopenedSnapshots.localPreviewURL(for: latestPhoto.id) == nil,
+                  "remote photo without staged local file must not resolve to a missing local preview URL")
+        let missingLocalURL = URL(string: "https://mmddskq.top/photos/qiye-latest.jpg")!
+        try check(reopenedSnapshots.localImageURL(for: missingLocalURL) == nil,
+                  "remote URL without staged local file must not resolve locally")
+        let localCachePending = PendingChangesStore(directory: base.appendingPathComponent("local-cache"))
+        let localCacheLibrary = ContentLibraryStore(pending: localCachePending)
+        try localCachePending.store(image: Data([0xFF, 0xD8, 0xFF]), named: "qiye-latest.jpg")
+        localCacheLibrary.syncPhotos([latestPhoto])
+        try check(localCacheLibrary.localPreviewURL(for: latestPhoto.id) != nil,
+                  "retained local image did not resolve for photo preview")
+        try check(localCacheLibrary.localImageURL(for: missingLocalURL) != nil,
+                  "retained local image did not resolve for remote URL")
 
         // Old synthesized enum payload omitted reusedSources.
         let old: [String: Any] = ["id": UUID().uuidString, "kind": ["addTalk": ["talkID": "legacy", "text": "old", "date": "2026-01-02T00:00:00Z", "images": []]]]

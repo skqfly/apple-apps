@@ -63,13 +63,22 @@ final class PendingChangesStore {
         knownImageNames = Set(files.map(\.lastPathComponent))
     }
 
+    /// O(1) in-memory lookup for a staged/retained local image by filename.
+    func existingLocalImageURL(named name: String) -> URL? {
+        guard validImageName(name), knownImageNames.contains(name) else { return nil }
+        return imageURL(named: name)
+    }
+
     /// O(1) in-memory lookup for locally staged/retained Qiye-uploaded images so freshly published
     /// talks, blogs, and photos render immediately from disk without waiting for CDN/Pages deployment.
     func localImageURL(forRemoteURL url: URL) -> URL? {
-        if url.isFileURL { return url }
-        let name = url.lastPathComponent
-        guard validImageName(name), knownImageNames.contains(name) else { return nil }
-        return imageURL(named: name)
+        if url.isFileURL {
+            if url.deletingLastPathComponent().standardizedFileURL == imageDirectory.standardizedFileURL {
+                return existingLocalImageURL(named: url.lastPathComponent)
+            }
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        return existingLocalImageURL(named: url.lastPathComponent)
     }
 
     func report(_ failure: Error) { error = failure.localizedDescription }

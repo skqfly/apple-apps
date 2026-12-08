@@ -73,7 +73,6 @@ struct AppNavigationView: View {
         }
         .appPageBackground()
         .tint(.primary)
-        .environment(\.photoLightbox, photoLightbox)
         .overlay {
             PhotoLightboxOverlay(coordinator: photoLightbox)
         }
@@ -171,6 +170,7 @@ struct AppNavigationView: View {
                 }
             }
         }
+        .environment(\.photoLightbox, photoLightbox)
         .environment(\.offlineWebsite, offlineWebsite)
         .environment(\.localMediaResolver, resolveLocalMediaURL)
     }

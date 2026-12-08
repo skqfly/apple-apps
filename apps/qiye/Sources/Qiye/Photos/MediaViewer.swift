@@ -66,6 +66,7 @@ struct MediaViewer: View {
     // Async tasks & actions
     @State private var phaseTask: Task<Void, Never>?
     @State private var chromeTask: Task<Void, Never>?
+    @State private var gestureCancelRecoveryTask: Task<Void, Never>?
     @State private var isSaving = false
     @State private var feedback: String?
     @State private var showsFeedback = false
@@ -159,6 +160,14 @@ struct MediaViewer: View {
         if let fallbackURL = item.fallbackPreviewURL,
            let cached = RemoteImageCache.shared.anyCachedImage(for: fallbackURL, preferredPixelSize: 1_600) {
             return cached
+        }
+        if item.url.isFileURL,
+           let cg = ImageThumbnailCache.shared.anyCachedImage(for: item.url, preferredPixelSize: 1_600) {
+            return UIImage(cgImage: cg)
+        }
+        if let previewURL = item.previewURL, previewURL.isFileURL,
+           let cg = ImageThumbnailCache.shared.anyCachedImage(for: previewURL, preferredPixelSize: 600) {
+            return UIImage(cgImage: cg)
         }
         return nil
     }
@@ -275,15 +284,21 @@ struct MediaViewer: View {
             onIndexChange?(value)
         }
         .onChange(of: isGestureActive) { _, active in
+            gestureCancelRecoveryTask?.cancel()
             guard !active else { return }
-            if phase == .dragging {
-                dragAxis = nil
-                cancelDragDismiss()
-            } else if dragAxis != nil {
-                dragAxis = nil
-                animate {
-                    pageOffset = 0
-                    pullUpOffset = 0
+            // Defer cancellation recovery so `.onEnded` always runs first and can commit a dismiss.
+            gestureCancelRecoveryTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 70_000_000)
+                guard !Task.isCancelled, !isGestureActive else { return }
+                if phase == .dragging {
+                    dragAxis = nil
+                    cancelDragDismiss()
+                } else if dragAxis != nil {
+                    dragAxis = nil
+                    animate {
+                        pageOffset = 0
+                        pullUpOffset = 0
+                    }
                 }
             }
         }
@@ -302,6 +317,7 @@ struct MediaViewer: View {
         .onDisappear {
             phaseTask?.cancel()
             chromeTask?.cancel()
+            gestureCancelRecoveryTask?.cancel()
             shareTask?.cancel()
         }
     }
@@ -322,9 +338,9 @@ struct MediaViewer: View {
                     .liquidGlassCircle()
             }
             .buttonStyle(CollectionPressStyle())
-            .disabled(!allowsDismissal || !showsChrome || phase == .closing)
+            .disabled(!allowsDismissal || phase == .closing)
             .opacity(chromeOpacity)
-            .allowsHitTesting(showsChrome && phase != .closing)
+            .allowsHitTesting(allowsDismissal && phase != .closing)
             .accessibilityLabel("关闭")
             .accessibilityIdentifier("media-viewer-close")
             .padding(20)
@@ -678,6 +694,7 @@ struct MediaViewer: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .local)
             .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
+                gestureCancelRecoveryTask?.cancel()
                 guard !isZoomed, phase == .interactive || phase == .dragging else { return }
                 lastContainerSize = size
                 lastGlobalOrigin = globalOrigin
@@ -711,6 +728,7 @@ struct MediaViewer: View {
                 }
             }
             .onEnded { value in
+                gestureCancelRecoveryTask?.cancel()
                 let finishedAxis = dragAxis
                 dragAxis = nil
                 switch finishedAxis {

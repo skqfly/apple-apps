@@ -166,6 +166,7 @@ struct PhotoLightboxOverlay: View {
     var body: some View {
         if let presentation = coordinator.presentation {
             presentation.content()
+                .environment(\.photoLightbox, coordinator)
                 .id(presentation.id)
                 .transition(.identity)
                 .accessibilityAddTraits(.isModal)

@@ -140,6 +140,110 @@ struct PhotosScreen: View {
     }
 
     var body: some View {
+        photosScrollView
+            .overlay { floatingReorderOverlay }
+            .appPageBackground()
+            .liveWorkActivityOverlay(
+                publishProgress: pending.publishProgress,
+                syncProgress: syncProgress,
+                syncError: syncError,
+                preferredModule: .photos,
+                onRetrySync: retrySync,
+                isHidden: isSelecting
+            )
+            .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { topBarToolbar }
+            .refreshable { await refresh() }
+            .task { await handleInitialLoad() }
+            .onChange(of: store.photos) { _, photos in
+                library.syncPhotos(photos, authoritative: store.hasRemoteSnapshot)
+            }
+            .photosPicker(
+                isPresented: $showsPhotoPicker,
+                selection: $pickerItems,
+                maxSelectionCount: 10,
+                matching: .images
+            )
+            .onChange(of: pickerItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task { await importPhotos(items) }
+            }
+            .alert("照片", isPresented: $showsImportResult) {
+                Button("好", role: .cancel) { }
+            } message: { Text(importMessage ?? "") }
+            .fullScreenCover(item: $gallery) { gallery in
+                PhotoDetailScreen(
+                    selection: gallery.selection,
+                    store: store,
+                    repository: repository,
+                    pending: pending,
+                    library: library,
+                    canPublish: canPublish,
+                    photos: gallery.photos,
+                    drafts: gallery.drafts,
+                    zoomNamespace: photoZoom,
+                    onPhotoChange: { id in
+                        scrollPhotoID = id
+                    }
+                )
+            }
+            .safeAreaInset(edge: .bottom) { batchSelectionBar }
+            .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
+            .animation(selectionToolbarAnimation, value: isSelecting)
+            .onChange(of: statusFilter) { _, _ in
+                if isSelecting { exitSelection() }
+            }
+            .onDisappear {
+                reorderController.flushPendingLandingIfNeeded()
+            }
+    }
+
+    private var selectionToolbarAnimation: Animation? {
+        if isSelecting {
+            return MotionTokens.shared.easeOutCurve(
+                duration: MotionTokens.shared.duration(MotionTokens.shared.toolbarButtonDuration, for: .toolbar)
+            )
+        }
+        return MotionTokens.shared.exitAnimation(for: .toolbar, reduceMotion: reduceMotion)
+    }
+
+    private var isReorderEnabled: Bool {
+        !isSelecting && !isBusy && photoLightbox?.presentation == nil && gallery == nil
+    }
+
+    private func handleInitialLoad() async {
+        library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
+        if syncProgress == nil {
+            await store.refreshIfNeeded()
+            library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
+        }
+        let failures = await moveDraftsToLibrary()
+        if !failures.isEmpty { report(failures.joined(separator: "\n")) }
+    }
+
+    @ViewBuilder
+    private var reorderBridgeView: some View {
+        #if canImport(UIKit)
+        PhotoReorderScrollViewBridge(
+            controller: reorderController,
+            isEnabled: isReorderEnabled,
+            reduceMotion: reduceMotion,
+            initialOrderForState: { state in
+                library.photos(in: state).map(\.id)
+            },
+            onCommit: { state, orderedIDs in
+                do {
+                    try library.reorderPhotos(orderedIDs, in: state)
+                } catch {
+                    report(error.localizedDescription)
+                }
+            }
+        )
+        #endif
+    }
+
+    private var photosScrollView: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -166,25 +270,7 @@ struct PhotosScreen: View {
                 }
                 .padding(.top, 2)
                 .padding(.bottom, isSelecting ? 28 : 24)
-                #if canImport(UIKit)
-                .background {
-                    PhotoReorderScrollViewBridge(
-                        controller: reorderController,
-                        isEnabled: !isSelecting && !isBusy && photoLightbox?.presentation == nil && gallery == nil,
-                        reduceMotion: reduceMotion,
-                        initialOrderForState: { state in
-                            library.photos(in: state).map(\.id)
-                        },
-                        onCommit: { state, orderedIDs in
-                            do {
-                                try library.reorderPhotos(orderedIDs, in: state)
-                            } catch {
-                                report(error.localizedDescription)
-                            }
-                        }
-                    )
-                }
-                #endif
+                .background { reorderBridgeView }
                 .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: layout)
                 .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: isBusy)
                 .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: pending.publishProgress != nil)
@@ -199,86 +285,18 @@ struct PhotosScreen: View {
                 }
             }
         }
-        .overlay {
-            floatingReorderOverlay
-        }
-        .appPageBackground()
-        .liveWorkActivityOverlay(
-            publishProgress: pending.publishProgress,
-            syncProgress: syncProgress,
-            syncError: syncError,
-            preferredModule: .photos,
-            onRetrySync: retrySync,
-            isHidden: isSelecting
-        )
-        .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { topBarToolbar }
-        .refreshable { await refresh() }
-        .task {
-            library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
-            if syncProgress == nil {
-                await store.refreshIfNeeded()
-                library.syncPhotos(store.photos, authoritative: store.hasRemoteSnapshot)
+    }
+
+    @ViewBuilder
+    private var batchSelectionBar: some View {
+        if isSelecting {
+            HStack {
+                Spacer(minLength: 0)
+                batchBar
+                Spacer(minLength: 0)
             }
-            let failures = await moveDraftsToLibrary()
-            if !failures.isEmpty { report(failures.joined(separator: "\n")) }
-        }
-        .onChange(of: store.photos) { _, photos in
-            library.syncPhotos(photos, authoritative: store.hasRemoteSnapshot)
-        }
-        .photosPicker(
-            isPresented: $showsPhotoPicker,
-            selection: $pickerItems,
-            maxSelectionCount: 10,
-            matching: .images
-        )
-        .onChange(of: pickerItems) { _, items in
-            guard !items.isEmpty else { return }
-            Task { await importPhotos(items) }
-        }
-        .alert("照片", isPresented: $showsImportResult) {
-            Button("好", role: .cancel) { }
-        } message: { Text(importMessage ?? "") }
-        .fullScreenCover(item: $gallery) { gallery in
-            PhotoDetailScreen(
-                selection: gallery.selection,
-                store: store,
-                repository: repository,
-                pending: pending,
-                library: library,
-                canPublish: canPublish,
-                photos: gallery.photos,
-                drafts: gallery.drafts,
-                zoomNamespace: photoZoom,
-                onPhotoChange: { id in
-                    scrollPhotoID = id
-                }
-            )
-        }
-        .safeAreaInset(edge: .bottom) {
-            if isSelecting {
-                HStack {
-                    Spacer(minLength: 0)
-                    batchBar
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .transition(.motionToast(edge: .bottom, reduceMotion: reduceMotion))
-            }
-        }
-        .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
-        .animation(
-            isSelecting
-                ? MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(MotionTokens.shared.toolbarButtonDuration, for: .toolbar))
-                : MotionTokens.shared.exitAnimation(for: .toolbar, reduceMotion: reduceMotion),
-            value: isSelecting
-        )
-        .onChange(of: statusFilter) { _, _ in
-            if isSelecting { exitSelection() }
-        }
-        .onDisappear {
-            reorderController.flushPendingLandingIfNeeded()
+            .padding(.horizontal, 16)
+            .transition(.motionToast(edge: .bottom, reduceMotion: reduceMotion))
         }
     }
 

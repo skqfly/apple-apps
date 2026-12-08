@@ -416,6 +416,31 @@ final class ContentLibraryStore {
         }
     }
 
+    /// Persists a completed drag-to-reorder sequence in a single atomic transaction
+    /// so intermediate drag frames never block the main thread with disk I/O.
+    func reorderPhotos(_ orderedIDs: [String], in state: ContentStatusFilter) throws {
+        let current = photos(in: state).map(\.id)
+        let currentSet = Set(current)
+        var seen = Set<String>()
+        var resolved: [String] = []
+        resolved.reserveCapacity(current.count)
+        for id in orderedIDs where currentSet.contains(id) && seen.insert(id).inserted {
+            resolved.append(id)
+        }
+        for id in current where seen.insert(id).inserted {
+            resolved.append(id)
+        }
+        guard resolved != current else { return }
+
+        try pending.transaction { document in
+            for (offset, id) in resolved.enumerated() {
+                document.photos[id]?.order = offset
+            }
+            guard state == .published else { return }
+            try pending.reconcilePhotoOrder(in: &document)
+        }
+    }
+
     func stateOfTalk(_ id: String) -> ContentStatusFilter {
         _ = revision
         return pending.document.talks[id]?.state ?? .published

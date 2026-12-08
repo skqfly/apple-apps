@@ -263,6 +263,17 @@ private func encoded(_ object: Any) throws -> Data {
                   "undoing a drag did not restore the acknowledged website order")
         try check(orderPending.count == 0, "undoing a drag left a pending change")
 
+        // Batch reorderPhotos commits once, skips no-ops, and clears pending order when restored.
+        let revisionBeforeNoOp = orderLibrary.revision
+        try orderLibrary.reorderPhotos(["z-last", "m-middle", "a-first"], in: .published)
+        try check(orderLibrary.revision == revisionBeforeNoOp && orderPending.count == 0,
+                  "no-op batch reorder wrote unnecessarily")
+        try orderLibrary.reorderPhotos(["m-middle", "a-first", "z-last"], in: .published)
+        try check(orderLibrary.photos(in: .published).map(\.id) == ["m-middle", "a-first", "z-last"] && orderPending.count == 1,
+                  "batch reorder did not apply new photo order")
+        try orderLibrary.reorderPhotos(["z-last", "m-middle", "a-first"], in: .published)
+        try check(orderPending.count == 0, "restoring original order via batch reorder left a pending change")
+
         let libraryJSON = try encoded(["z-last": ["src": "/z"], "m-middle": ["src": "/m"], "a-first": ["src": "/a"], "kept": ["src": "/k"]])
         let orderedBatch = try PublishingManifest.apply([orderOperation], site: emptySite, photos: libraryJSON)
         let orderedText = String(decoding: orderedBatch.files["src/data/photo-library.json"]!, as: UTF8.self)

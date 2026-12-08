@@ -7,10 +7,12 @@ import UIKit
 final class RemoteImageCache: @unchecked Sendable {
     static let shared = RemoteImageCache()
     private let cache = NSCache<NSString, UIImage>()
+    private let lock = NSLock()
+    private var inFlight: [String: Task<UIImage, Error>] = [:]
 
     private init() {
-        cache.countLimit = 120
-        cache.totalCostLimit = 96 * 1024 * 1024
+        cache.countLimit = 140
+        cache.totalCostLimit = 112 * 1024 * 1024
     }
 
     func image(for url: URL, maximumPixelSize: Int) -> UIImage? {
@@ -48,40 +50,61 @@ final class RemoteImageCache: @unchecked Sendable {
         if let cached = image(for: resolved, maximumPixelSize: maximumPixelSize) {
             return cached
         }
-        if resolved.isFileURL {
-            if let cg = ImageThumbnailCache.shared.image(for: resolved, pixelSize: maximumPixelSize) {
-                let uiImage = UIImage(cgImage: cg)
-                setImage(uiImage, for: resolved, maximumPixelSize: maximumPixelSize)
-                return uiImage
+
+        let cacheKey = "\(maximumPixelSize):\(resolved.absoluteString)"
+        let sharedTask: Task<UIImage, Error> = lock.withLock {
+            if let existing = inFlight[cacheKey] {
+                return existing
             }
-            let decoded = await Task.detached(priority: .userInitiated) {
-                ImageThumbnailCache.decode(resolved, maximumPixelSize: maximumPixelSize)
-            }.value
-            try Task.checkCancellation()
-            guard let decoded else { throw URLError(.cannotDecodeContentData) }
-            ImageThumbnailCache.shared.setImage(decoded, for: resolved, pixelSize: maximumPixelSize)
-            let uiImage = UIImage(cgImage: decoded)
-            setImage(uiImage, for: resolved, maximumPixelSize: maximumPixelSize)
-            return uiImage
+            let created = Task.detached(priority: .userInitiated) { [self] () throws -> UIImage in
+                defer {
+                    self.lock.withLock {
+                        _ = self.inFlight.removeValue(forKey: cacheKey)
+                    }
+                }
+                if resolved.isFileURL {
+                    let cg: CGImage?
+                    if let cachedCG = ImageThumbnailCache.shared.image(for: resolved, pixelSize: maximumPixelSize) {
+                        cg = cachedCG
+                    } else {
+                        cg = ImageThumbnailCache.decode(resolved, maximumPixelSize: maximumPixelSize)
+                        if let cg {
+                            ImageThumbnailCache.shared.setImage(cg, for: resolved, pixelSize: maximumPixelSize)
+                        }
+                    }
+                    guard let cg else { throw URLError(.cannotDecodeContentData) }
+                    let raw = UIImage(cgImage: cg)
+                    let prepared = raw.preparingForDisplay() ?? raw
+                    self.setImage(prepared, for: resolved, maximumPixelSize: maximumPixelSize)
+                    return prepared
+                }
+
+                var request = URLRequest(url: resolved)
+                request.cachePolicy = .returnCacheDataElseLoad
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    throw URLError(.badServerResponse)
+                }
+                let decoded: UIImage?
+                if let cg = ImageThumbnailCache.decode(data: data, maximumPixelSize: maximumPixelSize) {
+                    let raw = UIImage(cgImage: cg)
+                    decoded = raw.preparingForDisplay() ?? raw
+                } else if let raw = UIImage(data: data) {
+                    decoded = raw.preparingForDisplay() ?? raw
+                } else {
+                    decoded = nil
+                }
+                guard let decoded else { throw URLError(.cannotDecodeContentData) }
+                self.setImage(decoded, for: resolved, maximumPixelSize: maximumPixelSize)
+                return decoded
+            }
+            inFlight[cacheKey] = created
+            return created
         }
 
-        var request = URLRequest(url: resolved)
-        request.cachePolicy = .returnCacheDataElseLoad
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let result = try await sharedTask.value
         try Task.checkCancellation()
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
-        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
-            if let cg = ImageThumbnailCache.decode(data: data, maximumPixelSize: maximumPixelSize) {
-                return UIImage(cgImage: cg)
-            }
-            return UIImage(data: data)
-        }.value
-        try Task.checkCancellation()
-        guard let decoded else { throw URLError(.cannotDecodeContentData) }
-        setImage(decoded, for: resolved, maximumPixelSize: maximumPixelSize)
-        return decoded
+        return result
     }
 
     private func key(for url: URL, maximumPixelSize: Int) -> NSString {
@@ -194,12 +217,19 @@ struct RemotePhotoImage: View {
                 loadedURL = warm != nil ? resolved : nil
             }
             failed = false
+            let startedAt = ContinuousClock.now
             do {
                 let image = try await RemoteImageCache.shared.loadImage(from: resolved, maximumPixelSize: maximumPixelSize)
                 guard !Task.isCancelled else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                let elapsed = ContinuousClock.now - startedAt
+                if reduceMotion || loadedImage != nil || elapsed < .milliseconds(45) {
                     loadedImage = image
                     loadedURL = resolved
+                } else {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        loadedImage = image
+                        loadedURL = resolved
+                    }
                 }
             } catch is CancellationError {
                 return

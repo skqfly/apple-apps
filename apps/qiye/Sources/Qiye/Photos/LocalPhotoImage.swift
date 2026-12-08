@@ -88,9 +88,13 @@ struct LocalPhotoImage: View {
         self.fallbackURL = fallbackURL
         self.contentMode = contentMode
         self.maximumPixelSize = maximumPixelSize
-        let cached = ImageThumbnailCache.shared.image(for: url, pixelSize: maximumPixelSize)
-            ?? fallbackURL.flatMap { ImageThumbnailCache.shared.image(for: $0, pixelSize: maximumPixelSize) }
+        let cached = ImageThumbnailCache.shared.anyCachedImage(for: url, preferredPixelSize: maximumPixelSize)
+            ?? fallbackURL.flatMap { ImageThumbnailCache.shared.anyCachedImage(for: $0, preferredPixelSize: maximumPixelSize) }
         _image = State(initialValue: cached)
+    }
+
+    private var taskKey: String {
+        "\(url.absoluteString)#\(maximumPixelSize)"
     }
 
     var body: some View {
@@ -110,7 +114,7 @@ struct LocalPhotoImage: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: url) {
+        .task(id: taskKey) {
             // Check in-memory thumbnail cache first for instant 0ms render
             if let cached = ImageThumbnailCache.shared.image(for: url, pixelSize: maximumPixelSize) {
                 image = cached
@@ -123,7 +127,13 @@ struct LocalPhotoImage: View {
                 failed = false
                 return
             }
-            image = nil
+            // Keep any warm cached resolution visible while upgrading pixel size (avoids spinner flash on layout switch).
+            if let warm = ImageThumbnailCache.shared.anyCachedImage(for: url, preferredPixelSize: maximumPixelSize)
+                ?? fallbackURL.flatMap({ ImageThumbnailCache.shared.anyCachedImage(for: $0, preferredPixelSize: maximumPixelSize) }) {
+                image = warm
+            } else {
+                image = nil
+            }
             failed = false
             let sourceURL = url
             let fallback = fallbackURL

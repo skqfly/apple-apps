@@ -6,34 +6,76 @@ import UIKit
 
 // MARK: - Native Haptic Feedback System
 
+@MainActor
 enum Haptics {
+    #if canImport(UIKit)
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let softGenerator = UIImpactFeedbackGenerator(style: .soft)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+    #endif
+
     static func light() {
         #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightGenerator.impactOccurred()
         #endif
     }
 
     static func medium() {
         #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        mediumGenerator.impactOccurred()
         #endif
     }
 
     static func selection() {
         #if canImport(UIKit)
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.selectionChanged()
         #endif
     }
 
     static func success() {
         #if canImport(UIKit)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notificationGenerator.notificationOccurred(.success)
         #endif
     }
 
     static func error() {
         #if canImport(UIKit)
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        notificationGenerator.notificationOccurred(.error)
+        #endif
+    }
+
+    /// Pre-warms Taptic Engine generators before a drag-to-reorder gesture so pickup and
+    /// slot-crossing haptics fire with zero wake-up latency.
+    static func prepareDrag() {
+        #if canImport(UIKit)
+        mediumGenerator.prepare()
+        selectionGenerator.prepare()
+        softGenerator.prepare()
+        #endif
+    }
+
+    /// Solid tactile pickup when a tile lifts off the grid into floating reorder mode.
+    static func dragLift() {
+        #if canImport(UIKit)
+        mediumGenerator.impactOccurred(intensity: 0.85)
+        selectionGenerator.prepare()
+        #endif
+    }
+
+    /// Crisp mechanical tick each time a dragged tile swaps into a sibling slot.
+    static func dragStep() {
+        #if canImport(UIKit)
+        selectionGenerator.selectionChanged()
+        selectionGenerator.prepare()
+        #endif
+    }
+
+    /// Soft cushioned landing when the lifted tile settles back into its destination slot.
+    static func dragDrop() {
+        #if canImport(UIKit)
+        softGenerator.impactOccurred(intensity: 0.72)
         #endif
     }
 }

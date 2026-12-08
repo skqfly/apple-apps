@@ -263,7 +263,6 @@ struct MarkdownBlocks: View {
                 } else {
                     let itemID = "md-img-\(blockID)"
                     Button {
-                        Haptics.light()
                         if let onSelectImage {
                             onSelectImage(itemID)
                         } else {

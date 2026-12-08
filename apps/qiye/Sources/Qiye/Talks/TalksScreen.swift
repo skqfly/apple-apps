@@ -231,7 +231,6 @@ struct TalksScreen: View {
             },
             imageZoom: imageZoom,
             openImage: { index in
-                Haptics.light()
                 let selection = TalkGallerySelection(post: post, index: index)
                 if let photoLightbox {
                     photoLightbox.present(
@@ -799,24 +798,25 @@ private struct TalkImageGrid: View {
 
     private func tile(_ image: TalkImage, index: Int, ratio: Double) -> some View {
         Button { open(index) } label: {
-            Color.appSurface.aspectRatio(ratio, contentMode: .fit)
+            Color.appSurface
+                .aspectRatio(ratio, contentMode: .fit)
                 .overlay {
-                    GeometryReader { geometry in
-                        if let url = image.url {
-                            Group {
-                                if url.isFileURL { LocalPhotoImage(url: url, maximumPixelSize: 900) }
-                                else if let local = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) { LocalPhotoImage(url: local, maximumPixelSize: 900) }
-                                else {
-                                    RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 900)
-                                }
+                    if let url = image.url {
+                        Group {
+                            if url.isFileURL { LocalPhotoImage(url: url, maximumPixelSize: 900) }
+                            else if let local = localMediaResolver(url) ?? offlineWebsite?.imageURL(for: url) { LocalPhotoImage(url: local, maximumPixelSize: 900) }
+                            else {
+                                RemotePhotoImage(url: url, contentMode: .fill, allowsRetry: false, maximumPixelSize: 900)
                             }
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .clipped()
                         }
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                        .clipped()
+                        .allowsHitTesting(false)
                     }
-                    .allowsHitTesting(false)
                 }
-                .clipped().clipShape(.rect(cornerRadius: 9)).contentShape(.rect)
+                .clipped()
+                .clipShape(.rect(cornerRadius: 9))
+                .contentShape(.rect)
                 .photoHeroSource(
                     id: TalkGallerySelection.sourceID(postID: postID, index: index),
                     cornerRadius: 9,

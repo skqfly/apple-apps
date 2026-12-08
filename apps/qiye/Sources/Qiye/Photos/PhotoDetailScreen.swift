@@ -75,8 +75,9 @@ struct PhotoDetailScreen: View {
         MediaViewer(
             items: items,
             initialIndex: initialIndex,
-            actions: AnyView(viewerActions),
+            actions: AnyView(viewerMenuItems),
             allowsDismissal: !isWorking && !showsInfo,
+            isActionBusy: isWorking,
             isBackdropReceded: showsInfo,
             onIndexChange: { index in
                 currentIndex = index
@@ -172,108 +173,84 @@ struct PhotoDetailScreen: View {
         }
     }
 
-    // MARK: - Monochrome Full-Bleed Viewer Controls
+    // MARK: - Merged Top-Trailing Viewer Menu Items
 
-    private var viewerActions: some View {
-        HStack(spacing: ButtonMetrics.floatingSpacing) {
-            Button {
-                Haptics.light()
-                showsInfo = true
-            } label: {
-                ActionIcon("照片信息", systemImage: "info.circle")
-            }
-            .disabled(isWorking)
-            .accessibilityLabel("照片信息")
-            .accessibilityIdentifier("photo-detail-info")
+    @ViewBuilder
+    private var viewerMenuItems: some View {
+        switch current {
+        case .website(let photo):
+            let state = library.stateOfPhoto(photo.id)
+            let pendingText = pendingStatusLabel(for: photo.id)
+            let header = pendingText.map { "\(state.title) · \($0)" } ?? state.title
 
-            managementMenu
-        }
-    }
-
-    private var managementMenu: some View {
-        Menu {
-            switch current {
-            case .website(let photo):
-                let state = library.stateOfPhoto(photo.id)
-                let pendingText = pendingStatusLabel(for: photo.id)
-                let header = pendingText.map { "\(state.title) · \($0)" } ?? state.title
-
-                Section(header) {
-                    Button {
-                        showsInfo = true
-                    } label: {
-                        Label("照片信息", systemImage: "info.circle")
-                    }
-
-                    if state == .deleted {
-                        Button {
-                            restore(photo)
-                        } label: {
-                            Label("恢复到未发表", systemImage: "arrow.uturn.backward")
-                        }
-                    } else if state == .published {
-                        Button {
-                            setState(photo, to: .unpublished)
-                        } label: {
-                            Label("下架到未发表", systemImage: "arrow.down.circle")
-                        }
-                        .disabled(!canPublish)
-                    } else {
-                        Button {
-                            setState(photo, to: .published)
-                        } label: {
-                            Label("发表", systemImage: "arrow.up.circle")
-                        }
-                        .disabled(!canPublish)
-                    }
+            Section(header) {
+                Button {
+                    showsInfo = true
+                } label: {
+                    Label("照片信息", systemImage: "info.circle")
                 }
+                .accessibilityIdentifier("photo-detail-info")
 
-                Section {
-                    if state == .deleted {
-                        Button(role: .destructive) {
-                            purgeTarget = photo
-                        } label: {
-                            Label("彻底删除", systemImage: "trash.slash")
-                        }
-                    } else {
-                        Button(role: .destructive) {
-                            deleteTarget = photo
-                        } label: {
-                            Label("移到回收站", systemImage: "trash")
-                        }
-                        .disabled(state == .published && !canPublish)
-                    }
-                }
-
-                if !canPublish && state != .deleted {
-                    Text("登录 GitHub 后可发表与下架")
-                }
-            case .local(let draft):
-                Section("本地草稿") {
+                if state == .deleted {
                     Button {
-                        showsInfo = true
+                        restore(photo)
                     } label: {
-                        Label("照片信息", systemImage: "info.circle")
+                        Label("恢复到未发表", systemImage: "arrow.uturn.backward")
                     }
+                } else if state == .published {
                     Button {
-                        Task { await importDraft(draft) }
+                        setState(photo, to: .unpublished)
                     } label: {
-                        Label("保存到未发表", systemImage: "tray.and.arrow.down")
+                        Label("下架到未发表", systemImage: "arrow.down.circle")
                     }
-                    .disabled(ProcessInfo.processInfo.arguments.contains("--uitest-long-photo"))
+                    .disabled(!canPublish)
+                } else {
+                    Button {
+                        setState(photo, to: .published)
+                    } label: {
+                        Label("发表", systemImage: "arrow.up.circle")
+                    }
+                    .disabled(!canPublish)
                 }
             }
-        } label: {
-            if isWorking {
-                ProgressView().tint(.white).modifier(ActionHitArea())
-            } else {
-                ActionIcon("管理照片", systemImage: "ellipsis")
+
+            Section {
+                if state == .deleted {
+                    Button(role: .destructive) {
+                        purgeTarget = photo
+                    } label: {
+                        Label("彻底删除", systemImage: "trash.slash")
+                    }
+                } else {
+                    Button(role: .destructive) {
+                        deleteTarget = photo
+                    } label: {
+                        Label("移到回收站", systemImage: "trash")
+                    }
+                    .disabled(state == .published && !canPublish)
+                }
+            }
+
+            if !canPublish && state != .deleted {
+                Text("登录 GitHub 后可发表与下架")
+            }
+        case .local(let draft):
+            Section("本地草稿") {
+                Button {
+                    showsInfo = true
+                } label: {
+                    Label("照片信息", systemImage: "info.circle")
+                }
+                .accessibilityIdentifier("photo-detail-info")
+
+                Button {
+                    Task { await importDraft(draft) }
+                } label: {
+                    Label("保存到未发表", systemImage: "tray.and.arrow.down")
+                }
+                .disabled(ProcessInfo.processInfo.arguments.contains("--uitest-long-photo"))
             }
         }
-        .buttonStyle(.plain)
-        .disabled(isWorking)
-        .accessibilityLabel("管理照片")
-        .accessibilityIdentifier("photo-detail-menu")
     }
 
     private func pendingStatusLabel(for photoID: String) -> String? {

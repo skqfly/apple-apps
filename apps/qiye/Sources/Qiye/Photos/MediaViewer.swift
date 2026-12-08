@@ -21,6 +21,7 @@ struct MediaViewer: View {
     let items: [MediaViewerItem]
     let actions: AnyView?
     let allowsDismissal: Bool
+    var isActionBusy: Bool = false
     var isBackdropReceded: Bool = false
     var onIndexChange: ((Int) -> Void)?
     var onSwipeUp: (() -> Void)?
@@ -67,6 +68,7 @@ struct MediaViewer: View {
     @State private var phaseTask: Task<Void, Never>?
     @State private var chromeTask: Task<Void, Never>?
     @State private var gestureCancelRecoveryTask: Task<Void, Never>?
+    @State private var prefetchTask: Task<Void, Never>?
     @State private var isSaving = false
     @State private var feedback: String?
     @State private var showsFeedback = false
@@ -79,6 +81,7 @@ struct MediaViewer: View {
         initialIndex: Int = 0,
         actions: AnyView? = nil,
         allowsDismissal: Bool = true,
+        isActionBusy: Bool = false,
         isBackdropReceded: Bool = false,
         onIndexChange: ((Int) -> Void)? = nil,
         onSwipeUp: (() -> Void)? = nil
@@ -86,6 +89,7 @@ struct MediaViewer: View {
         self.items = items
         self.actions = actions
         self.allowsDismissal = allowsDismissal
+        self.isActionBusy = isActionBusy
         self.isBackdropReceded = isBackdropReceded
         self.onIndexChange = onIndexChange
         self.onSwipeUp = onSwipeUp
@@ -281,6 +285,7 @@ struct MediaViewer: View {
             if items.indices.contains(value) {
                 lightbox?.hiddenSourceID = items[value].id
             }
+            prefetchAdjacentImages(around: value)
             onIndexChange?(value)
         }
         .onChange(of: isGestureActive) { _, active in
@@ -318,6 +323,7 @@ struct MediaViewer: View {
             phaseTask?.cancel()
             chromeTask?.cancel()
             gestureCancelRecoveryTask?.cancel()
+            prefetchTask?.cancel()
             shareTask?.cancel()
         }
     }
@@ -348,17 +354,17 @@ struct MediaViewer: View {
         .overlay(alignment: .top) {
             if items.count > 1 {
                 counterPill
-                    .padding(.top, 28)
+                    .frame(height: ButtonMetrics.floatingSide)
+                    .padding(.top, 20)
                     .opacity(chromeOpacity)
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .bottom) {
-            controls
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
+        .overlay(alignment: .topTrailing) {
+            topTrailingActionsMenu
                 .opacity(chromeOpacity)
                 .allowsHitTesting(showsChrome && phase != .closing)
+                .padding(20)
         }
     }
 
@@ -442,36 +448,42 @@ struct MediaViewer: View {
         .clipped()
     }
 
-    private var controls: some View {
-        GlassActionGroup {
-            Button(action: prepareShare) {
-                if isPreparingShare {
-                    ProgressView().tint(.white).modifier(ActionHitArea())
-                } else {
-                    ActionIcon("分享照片", systemImage: "square.and.arrow.up")
+    private var topTrailingActionsMenu: some View {
+        Menu {
+            ControlGroup {
+                Button(action: prepareShare) {
+                    Label("分享", systemImage: "square.and.arrow.up")
                 }
-            }
-            .disabled(current == nil || isPreparingShare)
-            .accessibilityLabel("分享照片")
+                .disabled(current == nil || isPreparingShare)
 
-            Button {
-                Task { await saveToPhotos() }
-            } label: {
-                if isSaving {
-                    ProgressView().tint(.white).modifier(ActionHitArea())
-                } else {
-                    ActionIcon("保存到系统相册", systemImage: "square.and.arrow.down")
+                Button {
+                    Task { await saveToPhotos() }
+                } label: {
+                    Label("保存", systemImage: "square.and.arrow.down")
                 }
+                .disabled(current == nil || isSaving)
             }
-            .disabled(current == nil || isSaving)
-            .accessibilityLabel("保存到系统相册")
 
             if let actions {
                 actions
             }
+        } label: {
+            Group {
+                if isPreparingShare || isSaving || isActionBusy {
+                    ProgressView()
+                        .tint(.white)
+                        .modifier(ActionHitArea())
+                } else {
+                    ActionIcon("更多操作", systemImage: "ellipsis")
+                        .foregroundStyle(.white)
+                }
+            }
+            .liquidGlassCircle()
         }
-        .buttonStyle(CollectionPressStyle())
-        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+        .disabled(current == nil || phase == .closing || isActionBusy)
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("photo-detail-menu")
     }
 
     // MARK: - WeChat-Style Open / Close / Snap-Back Transitions
@@ -489,6 +501,7 @@ struct MediaViewer: View {
         }
 
         lightbox?.hiddenSourceID = item.id
+        prefetchAdjacentImages(around: index)
         let image = resolvedImage(for: item)
         let source = localSourceInfo(for: item.id, size: size, globalOrigin: globalOrigin)
         let timeScale = MotionTokens.shared.timeMultiplier(for: .preview)
@@ -510,10 +523,10 @@ struct MediaViewer: View {
                 hidesStatusBar = true
             }
 
-            let openDuration = 0.28 * timeScale
+            let openDuration = 0.26 * timeScale
             phaseTask = Task { @MainActor in
-                // Commit exact source thumbnail rect on frame 0 before expanding
-                try? await Task.sleep(nanoseconds: 16_000_000)
+                // Yield one display-commit turn so frame 0 latches at the source rect without multi-frame sleep lag.
+                await Self.awaitNextFrameCommit()
                 guard !Task.isCancelled, phase == .opening else { return }
 
                 withAnimation(.spring(response: openDuration, dampingFraction: 0.90)) {
@@ -523,15 +536,15 @@ struct MediaViewer: View {
                 }
 
                 chromeTask = Task { @MainActor in
-                    let chromeDelay = UInt64(max(0.06, 0.08 * timeScale) * 1_000_000_000)
+                    let chromeDelay = UInt64(max(0.04, 0.06 * timeScale) * 1_000_000_000)
                     try? await Task.sleep(nanoseconds: chromeDelay)
                     guard !Task.isCancelled, phase == .opening || phase == .interactive else { return }
-                    withAnimation(.easeOut(duration: 0.16 * timeScale)) {
+                    withAnimation(.easeOut(duration: 0.15 * timeScale)) {
                         showsChrome = true
                     }
                 }
 
-                let settleNs = UInt64((openDuration + 0.03) * 1_000_000_000)
+                let settleNs = UInt64((openDuration + 0.02) * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: settleNs)
                 guard !Task.isCancelled, phase == .opening else { return }
 
@@ -612,10 +625,10 @@ struct MediaViewer: View {
                 }
             }
 
-            let closeDuration = 0.27 * timeScale
+            let closeDuration = 0.25 * timeScale
             phaseTask = Task { @MainActor in
                 if needsFrameSeed {
-                    try? await Task.sleep(nanoseconds: 16_000_000)
+                    await Self.awaitNextFrameCommit()
                     guard !Task.isCancelled else { return }
                 }
                 withAnimation(.spring(response: closeDuration, dampingFraction: 0.90)) {
@@ -623,7 +636,7 @@ struct MediaViewer: View {
                     heroCornerRadius = targetSource.cornerRadius
                     backdropOpacity = 0.0
                 }
-                let settleNs = UInt64((closeDuration + 0.02) * 1_000_000_000)
+                let settleNs = UInt64((closeDuration + 0.015) * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: settleNs)
                 guard !Task.isCancelled else { return }
                 completeDismissal()
@@ -718,11 +731,19 @@ struct MediaViewer: View {
                 case .horizontal:
                     let atEdge = (index == 0 && translation.width > 0)
                         || (index == items.count - 1 && translation.width < 0)
-                    pageOffset = translation.width * (atEdge ? 0.24 : 1.0)
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        pageOffset = translation.width * (atEdge ? 0.24 : 1.0)
+                    }
                 case .verticalDown:
                     updateInteractiveDismissDrag(value: value, size: size)
                 case .verticalUp:
-                    pullUpOffset = -min(abs(min(translation.height, 0)) * 0.35, 52)
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        pullUpOffset = -min(abs(min(translation.height, 0)) * 0.35, 52)
+                    }
                 case .ignored, nil:
                     break
                 }
@@ -829,22 +850,57 @@ struct MediaViewer: View {
         let fadeProgress = min(1.0, max(0.0, dy / (screenHeight * 0.56)))
         let alpha = (1.0 - fadeProgress) * (1.0 - fadeProgress)
 
-        if usesHeroImageLayer, dragBeganImageFrame.width > 1, dragBeganImageFrame.height > 1 {
-            let began = dragBeganImageFrame
-            let xRate = min(max((dragBeganTouch.x - began.minX) / began.width, 0), 1)
-            let yRate = min(max((dragBeganTouch.y - began.minY) / began.height, 0), 1)
-            let newWidth = began.width * scale
-            let newHeight = began.height * scale
-            let newX = value.location.x - xRate * newWidth
-            let newY = value.location.y - yRate * newHeight
-            heroFrame = CGRect(x: newX, y: newY, width: newWidth, height: newHeight)
-        } else {
-            fallbackDragOffset = value.translation
-            fallbackDragScale = scale
-        }
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            if usesHeroImageLayer, dragBeganImageFrame.width > 1, dragBeganImageFrame.height > 1 {
+                let began = dragBeganImageFrame
+                let xRate = min(max((dragBeganTouch.x - began.minX) / began.width, 0), 1)
+                let yRate = min(max((dragBeganTouch.y - began.minY) / began.height, 0), 1)
+                let newWidth = began.width * scale
+                let newHeight = began.height * scale
+                let newX = value.location.x - xRate * newWidth
+                let newY = value.location.y - yRate * newHeight
+                heroFrame = CGRect(x: newX, y: newY, width: newWidth, height: newHeight)
+            } else {
+                fallbackDragOffset = value.translation
+                fallbackDragScale = scale
+            }
 
-        backdropOpacity = Double(alpha)
-        pullUpOffset = 0
+            backdropOpacity = Double(alpha)
+            pullUpOffset = 0
+        }
+    }
+
+    private func prefetchAdjacentImages(around center: Int) {
+        prefetchTask?.cancel()
+        let offsets = [1, -1, 2]
+        let candidates: [MediaViewerItem] = offsets.compactMap { delta in
+            let target = center + delta
+            guard items.indices.contains(target) else { return nil }
+            return offlineItem(items[target])
+        }
+        guard !candidates.isEmpty else { return }
+        prefetchTask = Task(priority: .utility) {
+            for (offset, item) in candidates.enumerated() {
+                guard !Task.isCancelled else { return }
+                if let previewURL = item.previewURL, previewURL != item.url {
+                    _ = try? await RemoteImageCache.shared.loadImage(from: previewURL, maximumPixelSize: 1_600)
+                }
+                guard !Task.isCancelled else { return }
+                if offset < 2 {
+                    _ = try? await RemoteImageCache.shared.loadImage(from: item.url, maximumPixelSize: 4_096)
+                }
+            }
+        }
+    }
+
+    private static func awaitNextFrameCommit() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                continuation.resume()
+            }
+        }
     }
 
     private func turnPage(by delta: Int) {
@@ -859,8 +915,11 @@ struct MediaViewer: View {
     }
 
     private func animate(_ changes: () -> Void) {
-        let tokens = MotionTokens.shared
-        withAnimation(reduceMotion ? nil : tokens.easeOutCurve(duration: tokens.duration(0.22, for: .preview)), changes)
+        let timeScale = MotionTokens.shared.timeMultiplier(for: .preview)
+        withAnimation(
+            reduceMotion ? nil : .spring(response: 0.27 * timeScale, dampingFraction: 0.90),
+            changes
+        )
     }
 
     private func report(_ message: String) {

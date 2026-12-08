@@ -350,7 +350,6 @@ struct BlogDetailScreen: View {
                         openArticleMedia(startingAtID: itemID, post: active, blocks: blocks)
                     },
                     onTapCover: {
-                        Haptics.light()
                         openArticleMedia(startingAtID: "cover-\(active.id)", post: active, blocks: blocks)
                     }
                 )

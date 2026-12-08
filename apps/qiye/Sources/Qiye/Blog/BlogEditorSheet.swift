@@ -2020,7 +2020,6 @@ private struct BlogArticlePreviewSheet: View {
                         isDraft: isDraft,
                         emptyBodyText: "暂无正文内容"
                     ) {
-                        Haptics.light()
                         viewingCover = true
                     }
                     .motionSheetContent(index: 0)
@@ -2586,7 +2585,6 @@ private struct BlogArticleInfoSheet: View {
                         .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
                 } else {
                     Button {
-                        Haptics.light()
                         viewingCover = true
                     } label: {
                         Group {

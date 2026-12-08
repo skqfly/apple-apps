@@ -27,8 +27,7 @@ struct PhotosScreen: View {
     @State private var importMessage: String?
     @State private var showsImportResult = false
     @State private var isMovingDrafts = false
-    @State private var draggingPhotoID: String?
-    @State private var hoveredPhotoID: String?
+    @State private var reorderController = PhotoReorderController()
     @State private var isSelecting = false
     @State private var selectedPhotoIDs: Set<String> = []
     @Namespace private var photoZoom
@@ -46,11 +45,11 @@ struct PhotosScreen: View {
     }
 
     private var publishedPhotos: [WebsitePhoto] {
-        library.photos(in: .published)
+        reorderController.orderedPhotos(library.photos(in: .published), for: .published)
     }
 
     private var unpublishedPhotos: [WebsitePhoto] {
-        library.photos(in: .unpublished)
+        reorderController.orderedPhotos(library.photos(in: .unpublished), for: .unpublished)
     }
 
     private var publishedCount: Int { publishedPhotos.count }
@@ -167,12 +166,25 @@ struct PhotosScreen: View {
                 }
                 .padding(.top, 2)
                 .padding(.bottom, isSelecting ? 28 : 24)
-                .onDrop(of: [.text], delegate: PhotoReorderDrop(
-                    destinationID: nil,
-                    draggingID: $draggingPhotoID,
-                    hoveredID: $hoveredPhotoID,
-                    library: library
-                ))
+                #if canImport(UIKit)
+                .background {
+                    PhotoReorderScrollViewBridge(
+                        controller: reorderController,
+                        isEnabled: !isSelecting && !isBusy && photoLightbox?.presentation == nil && gallery == nil,
+                        reduceMotion: reduceMotion,
+                        initialOrderForState: { state in
+                            library.photos(in: state).map(\.id)
+                        },
+                        onCommit: { state, orderedIDs in
+                            do {
+                                try library.reorderPhotos(orderedIDs, in: state)
+                            } catch {
+                                report(error.localizedDescription)
+                            }
+                        }
+                    )
+                }
+                #endif
                 .animation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion), value: layout)
                 .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: isBusy)
                 .animation(MotionTokens.shared.toastSpring(reduceMotion: reduceMotion), value: pending.publishProgress != nil)
@@ -186,6 +198,9 @@ struct PhotosScreen: View {
                     proxy.scrollTo(id, anchor: .center)
                 }
             }
+        }
+        .overlay {
+            floatingReorderOverlay
         }
         .appPageBackground()
         .liveWorkActivityOverlay(
@@ -261,6 +276,9 @@ struct PhotosScreen: View {
         )
         .onChange(of: statusFilter) { _, _ in
             if isSelecting { exitSelection() }
+        }
+        .onDisappear {
+            reorderController.flushPendingLandingIfNeeded()
         }
     }
 
@@ -528,7 +546,7 @@ struct PhotosScreen: View {
 
                 LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
                     ForEach(section.items) { item in
-                        wallItemCell(item)
+                        wallItemCell(item, sectionID: section.id)
                             .id(item.id)
                     }
                 }
@@ -646,13 +664,13 @@ struct PhotosScreen: View {
     // MARK: - Cells & Thumbnails
 
     @ViewBuilder
-    private func wallItemCell(_ item: PhotoWallItem) -> some View {
+    private func wallItemCell(_ item: PhotoWallItem, sectionID: String) -> some View {
         switch item {
         case .website(let photo):
             if isSelecting {
                 selectableCell(photo)
             } else {
-                draggableCell(photo)
+                draggableCell(photo, sectionID: sectionID)
             }
         case .draft(let draft):
             draftCell(draft)
@@ -701,18 +719,15 @@ struct PhotosScreen: View {
 
     private func photoTile<Content: View>(@ViewBuilder image: @escaping () -> Content) -> some View {
         let radius = tileCornerRadius
-        return Color.clear
+        return Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
             .aspectRatio(tileAspectRatio, contentMode: .fit)
             .overlay {
-                GeometryReader { geometry in
-                    image()
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                }
-                .allowsHitTesting(false)
+                image()
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+                    .allowsHitTesting(false)
             }
-            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
                 if layout == .gallery {
@@ -859,50 +874,119 @@ struct PhotosScreen: View {
         .accessibilityIdentifier("photo-tile-\(photo.id)")
     }
 
-    private func draggableCell(_ photo: WebsitePhoto) -> some View {
-        Button { open(.website(photo)) } label: {
-            photoTile { photoImage(photo) }
-                .overlay(alignment: .topTrailing) {
-                    photoStatusBadge(for: photo)
+    private func draggableCell(_ photo: WebsitePhoto, sectionID: String) -> some View {
+        let isHiddenPlaceholder = reorderController.hiddenTileID == photo.id
+        let photoState = library.stateOfPhoto(photo.id)
+
+        return Button {
+            guard !reorderController.isDragging else { return }
+            open(.website(photo))
+        } label: {
+            ZStack {
+                if isHiddenPlaceholder {
+                    RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+                                .strokeBorder(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                                    style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                                )
+                        }
+                        .aspectRatio(tileAspectRatio, contentMode: .fit)
                 }
-                .photoHeroSource(
-                    id: PhotoSelection.website(photo).id,
-                    cornerRadius: tileCornerRadius,
-                    contentMode: .fill
-                )
-        }
-        .buttonStyle(CollectionPressStyle())
-        .scaleEffect(draggingPhotoID == photo.id ? 1.03 : 1)
-        .zIndex(draggingPhotoID == photo.id ? 1 : 0)
-        .overlay {
-            if hoveredPhotoID == photo.id && draggingPhotoID != photo.id {
-                RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
-                    .strokeBorder(Color.adaptiveAccent(colorScheme), lineWidth: 2.2)
-                    .allowsHitTesting(false)
+
+                photoTile { photoImage(photo) }
+                    .overlay(alignment: .topTrailing) {
+                        photoStatusBadge(for: photo)
+                    }
+                    .photoHeroSource(
+                        id: PhotoSelection.website(photo).id,
+                        cornerRadius: tileCornerRadius,
+                        contentMode: .fill
+                    )
+                    .opacity(isHiddenPlaceholder ? 0 : 1)
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: draggingPhotoID == photo.id)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: hoveredPhotoID == photo.id)
+        .buttonStyle(CollectionPressStyle())
+        .photoReorderTile(
+            controller: reorderController,
+            photo: photo,
+            sectionID: sectionID,
+            state: photoState
+        )
         .accessibilityLabel(photo.title)
         .accessibilityHint("在 App 内查看大图，长按后拖动可调整顺序")
         .accessibilityIdentifier("photo-tile-\(photo.id)")
-        .onDrag {
-            draggingPhotoID = photo.id
-            Haptics.medium()
-            return NSItemProvider(object: photo.id as NSString)
-        } preview: {
-            photoImage(photo)
-                .frame(width: 148, height: layout == .standard ? 148 : 180)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
+        .accessibilityAction(named: "向前移动") {
+            stepPhotoOrder(photo, state: photoState, offset: -1)
         }
-        .onDrop(of: [.text], delegate: PhotoReorderDrop(
-            destinationID: photo.id,
-            draggingID: $draggingPhotoID,
-            hoveredID: $hoveredPhotoID,
-            library: library
-        ))
+        .accessibilityAction(named: "向后移动") {
+            stepPhotoOrder(photo, state: photoState, offset: 1)
+        }
+    }
+
+    @ViewBuilder
+    private var floatingReorderOverlay: some View {
+        if let activePhoto = reorderController.activePhoto,
+           reorderController.floatingSize.width > 1,
+           reorderController.floatingSize.height > 1 {
+            GeometryReader { geo in
+                let origin = geo.frame(in: .global).origin
+                let localX = reorderController.floatingCenterGlobal.x - origin.x
+                let localY = reorderController.floatingCenterGlobal.y - origin.y
+                let lifted = reorderController.isLifted
+                let cornerRadius: CGFloat = lifted ? max(tileCornerRadius, 12) : tileCornerRadius
+                let scale: CGFloat = lifted ? (reduceMotion ? 1.02 : 1.07) : 1.0
+
+                photoImage(activePhoto)
+                    .frame(
+                        width: reorderController.floatingSize.width,
+                        height: reorderController.floatingSize.height
+                    )
+                    .clipped()
+                    .overlay(alignment: .topTrailing) {
+                        photoStatusBadge(for: activePhoto)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                Color.white.opacity(lifted ? (colorScheme == .dark ? 0.28 : 0.42) : 0),
+                                lineWidth: lifted ? 1.0 : 0
+                            )
+                    }
+                    .scaleEffect(scale)
+                    .shadow(
+                        color: Color.black.opacity(lifted ? (colorScheme == .dark ? 0.52 : 0.28) : 0),
+                        radius: lifted ? 22 : 0,
+                        x: 0,
+                        y: lifted ? 12 : 0
+                    )
+                    .position(x: localX, y: localY)
+                    .allowsHitTesting(false)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .zIndex(50)
+        }
+    }
+
+    private func stepPhotoOrder(_ photo: WebsitePhoto, state: ContentStatusFilter, offset: Int) {
+        var ids = library.photos(in: state).map(\.id)
+        guard let index = ids.firstIndex(of: photo.id) else { return }
+        let target = index + offset
+        guard ids.indices.contains(target) else { return }
+        let moved = ids.remove(at: index)
+        ids.insert(moved, at: target)
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+            do {
+                try library.reorderPhotos(ids, in: state)
+                Haptics.dragStep()
+            } catch {
+                report(error.localizedDescription)
+            }
+        }
     }
 
     // MARK: - Floating Liquid Glass Selection Action Capsule
@@ -1125,7 +1209,6 @@ struct PhotosScreen: View {
     }
 
     private func open(_ photo: PhotoSelection) {
-        Haptics.light()
         let nextGallery = PhotoGallery(
             selection: photo,
             photos: orderedWebsitePhotos,
@@ -1268,10 +1351,30 @@ private struct YearMonthKey: Hashable, Comparable {
 
 // MARK: - WebsitePhoto Chronological Metadata Helper
 
+@MainActor
+private enum PhotoDateCache {
+    struct Entry {
+        let date: Date?
+    }
+    static var entries: [String: Entry] = [:]
+}
+
 extension WebsitePhoto {
     /// Extracts a photo's chronological date when present in its ID timestamp,
-    /// path date segment, or local staged file attributes.
+    /// path date segment, or local staged file attributes. Cached in memory so
+    /// 120Hz scrolling and drag-reordering never perform repeated filesystem `stat()` calls.
+    @MainActor
     func inferredDate(localURL: URL?) -> Date? {
+        let cacheKey = "\(id)#\(sourcePath)#\(localURL?.path ?? "")"
+        if let cached = PhotoDateCache.entries[cacheKey] {
+            return cached.date
+        }
+        let computed = computeInferredDate(localURL: localURL)
+        PhotoDateCache.entries[cacheKey] = PhotoDateCache.Entry(date: computed)
+        return computed
+    }
+
+    private func computeInferredDate(localURL: URL?) -> Date? {
         for segment in id.split(separator: "-") {
             guard segment.allSatisfy(\.isNumber) else { continue }
             if segment.count == 13, let ms = Double(segment),
@@ -1317,41 +1420,6 @@ extension WebsitePhoto {
             }
         }
         return nil
-    }
-}
-
-/// Reorders photos while a drag is in flight.
-private struct PhotoReorderDrop: DropDelegate {
-    let destinationID: String?
-    @Binding var draggingID: String?
-    @Binding var hoveredID: String?
-    let library: ContentLibraryStore
-
-    func dropEntered(info: DropInfo) {
-        guard let draggingID, draggingID != destinationID else { return }
-        hoveredID = destinationID
-        do {
-            try library.movePhoto(draggingID, before: destinationID)
-            Haptics.selection()
-        } catch {
-            self.draggingID = nil
-            self.hoveredID = nil
-        }
-    }
-
-    func dropExited(info: DropInfo) {
-        if hoveredID == destinationID { hoveredID = nil }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggingID = nil
-        hoveredID = nil
-        Haptics.medium()
-        return true
     }
 }
 

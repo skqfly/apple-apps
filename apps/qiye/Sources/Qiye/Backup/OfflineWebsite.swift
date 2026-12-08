@@ -22,6 +22,15 @@ struct OfflineSyncProgress: Equatable, Sendable {
             }
         }
 
+        var shortTitle: String {
+            switch self {
+            case .site: return "站点"
+            case .blogs: return "博客"
+            case .talks: return "说说"
+            case .photos: return "相册"
+            }
+        }
+
         var symbol: String {
             switch self {
             case .site: return "square.grid.2x2"
@@ -77,6 +86,7 @@ struct OfflineSyncProgress: Equatable, Sendable {
     var commitShort: String?
     var modules: [ModuleKind: ModuleState]
     var summary: String
+    var isSilentCheck: Bool
 
     init(
         commitShort: String? = nil,
@@ -86,11 +96,13 @@ struct OfflineSyncProgress: Equatable, Sendable {
             .talks: .waiting,
             .photos: .waiting
         ],
-        summary: String = "正在连接 GitHub 仓库…"
+        summary: String = "正在连接 GitHub 仓库…",
+        isSilentCheck: Bool = false
     ) {
         self.commitShort = commitShort
         self.modules = modules
         self.summary = summary
+        self.isSilentCheck = isSilentCheck
     }
 
     func state(for kind: ModuleKind) -> ModuleState {
@@ -106,6 +118,23 @@ struct OfflineSyncProgress: Equatable, Sendable {
 
     var isFinished: Bool {
         ModuleKind.allCases.allSatisfy { state(for: $0).isCompleted }
+    }
+
+    func activeDisplayInfo(preferred: ModuleKind? = nil) -> (label: String, fraction: Double) {
+        if isFinished {
+            return ("已同步到本地", 1.0)
+        }
+        if let preferred, case .syncing(let completed, let total) = state(for: preferred) {
+            let suffix = total > 0 ? " \(completed)/\(total)" : ""
+            return ("同步\(preferred.shortTitle)\(suffix)", state(for: preferred).fraction)
+        }
+        for kind in ModuleKind.allCases {
+            if case .syncing(let completed, let total) = state(for: kind) {
+                let suffix = total > 0 ? " \(completed)/\(total)" : ""
+                return ("同步\(kind.shortTitle)\(suffix)", overallFraction)
+            }
+        }
+        return ("检查仓库更新", max(0.06, overallFraction))
     }
 }
 
@@ -372,6 +401,7 @@ actor OfflineWebsiteSync {
 
     func sync(
         repository: GitHubRepository,
+        silentWhenUpToDate: Bool = false,
         onProgress: (@Sendable (OfflineSyncProgress) -> Void)? = nil,
         onPartialUpdate: (@Sendable (OfflineSyncPartialPayload) -> Void)? = nil
     ) async throws -> OfflineWebsite? {
@@ -379,7 +409,11 @@ actor OfflineWebsiteSync {
         isSyncing = true
         defer { isSyncing = false }
 
-        var progress = OfflineSyncProgress(summary: "正在检查 GitHub 仓库最新提交…")
+        let previous = OfflineWebsite.current(in: storage)
+        var progress = OfflineSyncProgress(
+            summary: "正在检查 GitHub 仓库最新提交…",
+            isSilentCheck: silentWhenUpToDate && previous != nil
+        )
         onProgress?(progress)
 
         let apiPath = "repos/\(GitHubRepository.owner)/\(GitHubRepository.name)"
@@ -393,11 +427,14 @@ actor OfflineWebsiteSync {
         let shortSHA = String(commit.prefix(7))
         progress.commitShort = shortSHA
 
-        let previous = OfflineWebsite.current(in: storage)
         if let previous, previous.manifest.commit == commit {
+            if silentWhenUpToDate {
+                return previous
+            }
             let blogCount = previous.manifest.files.keys.filter(OfflineWebsite.isPostPath).count
             let talkCount = (try? previous.talks().count) ?? 0
             let mediaCount = previous.manifest.files.keys.filter { $0.hasPrefix("public/") || $0.hasPrefix("src/assets/") }.count
+            progress.isSilentCheck = false
             progress.modules = [
                 .site: .completed(total: 3),
                 .blogs: .completed(total: blogCount),
@@ -409,6 +446,7 @@ actor OfflineWebsiteSync {
             return previous
         }
 
+        progress.isSilentCheck = false
         progress.summary = "正在获取仓库文件清单（\(shortSHA)）…"
         onProgress?(progress)
 

@@ -13,6 +13,7 @@ struct PhotoDetailScreen: View {
     let zoomNamespace: Namespace.ID
     let onPhotoChange: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.photoLightbox) private var lightbox
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentIndex: Int?
     @State private var deleteTarget: WebsitePhoto?
@@ -75,7 +76,7 @@ struct PhotoDetailScreen: View {
             items: items,
             initialIndex: initialIndex,
             actions: AnyView(viewerActions),
-            allowsDismissal: !isWorking,
+            allowsDismissal: !isWorking && !showsInfo,
             isBackdropReceded: showsInfo,
             onIndexChange: { index in
                 currentIndex = index
@@ -153,10 +154,22 @@ struct PhotoDetailScreen: View {
         }
         .alert("操作状态", isPresented: $showsMessage) {
             Button("好", role: .cancel) {
-                if dismissesAfterMessage { dismiss() }
+                if dismissesAfterMessage { closeViewer() }
             }
         } message: { Text(message ?? "") }
-        .collectionZoomDestination(id: current.id, namespace: zoomNamespace, enabled: !reduceMotion)
+        .collectionZoomDestination(
+            id: current.id,
+            namespace: zoomNamespace,
+            enabled: !reduceMotion && lightbox == nil
+        )
+    }
+
+    private func closeViewer() {
+        if let lightbox, lightbox.presentation != nil {
+            lightbox.requestAnimatedDismiss()
+        } else {
+            dismiss()
+        }
     }
 
     // MARK: - Monochrome Full-Bleed Viewer Controls
@@ -333,7 +346,7 @@ struct PhotoDetailScreen: View {
         defer { isWorking = false }
         do {
             try await library.importPhoto(draft: draft, url: store.fileURL(for: draft))
-            if await store.removeDraft(id: draft.id) { dismiss() }
+            if await store.removeDraft(id: draft.id) { closeViewer() }
             else { report(store.error ?? "已存入未发表，本地导入记录尚未清理。") }
         } catch { report(error.localizedDescription) }
     }

@@ -263,7 +263,11 @@ struct ArticleEditorialView: View {
                         radius: 14, y: 4
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .optionalCollectionZoomSource(id: "cover-\(post.id)", namespace: zoomNamespace)
+                    .photoHeroSource(
+                        id: "cover-\(post.id)",
+                        cornerRadius: 16,
+                        contentMode: .fill
+                    )
 
                 if let onTapCover {
                     Button {
@@ -306,6 +310,7 @@ struct BlogDetailScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.photoLightbox) private var photoLightbox
 
     @State private var activeMedia: ArticleMediaGallery?
     @State private var activeMediaSourceID: String?
@@ -440,6 +445,7 @@ struct BlogDetailScreen: View {
                 ) { _, state in
                     showNotice(state == .published ? "已保存修改并加入发布队列，可在首页一键推送" : "已保存为未发表草稿")
                 }
+                .environment(\.photoLightbox, nil)
             }
         }
         .alert("移到回收站？", isPresented: $confirmsTrash) {
@@ -483,8 +489,15 @@ struct BlogDetailScreen: View {
         guard !galleryItems.isEmpty else { return }
         let startIndex = galleryItems.firstIndex { $0.id == targetID } ?? 0
         let resolvedSourceID = galleryItems[startIndex].id
-        activeMediaSourceID = resolvedSourceID
-        activeMedia = ArticleMediaGallery(items: galleryItems, initialIndex: startIndex, sourceID: resolvedSourceID)
+        if let photoLightbox {
+            photoLightbox.present(
+                items: galleryItems,
+                initialIndex: startIndex
+            )
+        } else {
+            activeMediaSourceID = resolvedSourceID
+            activeMedia = ArticleMediaGallery(items: galleryItems, initialIndex: startIndex, sourceID: resolvedSourceID)
+        }
     }
 
     private func updateState(_ target: ContentStatusFilter, in library: ContentLibraryStore) {

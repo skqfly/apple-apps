@@ -10,8 +10,11 @@ struct TalksScreen: View {
     let authorName: String
     let avatarURL: URL?
     var syncProgress: OfflineSyncProgress? = nil
+    var syncError: String? = nil
+    var retrySync: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.photoLightbox) private var photoLightbox
     @State private var composer = false
     @State private var editing: TalkPost?
     @State private var viewing: TalkGallerySelection?
@@ -25,7 +28,7 @@ struct TalksScreen: View {
 
     init(store: TalksStore, pending: PendingChangesStore, photos: PhotoLibraryStore,
          library: ContentLibraryStore, canPublish: Bool, authorName: String, avatarURL: URL?,
-         syncProgress: OfflineSyncProgress? = nil) {
+         syncProgress: OfflineSyncProgress? = nil, syncError: String? = nil, retrySync: (() -> Void)? = nil) {
         self.store = store
         self.pending = pending
         self.photos = photos
@@ -34,6 +37,8 @@ struct TalksScreen: View {
         self.authorName = authorName
         self.avatarURL = avatarURL
         self.syncProgress = syncProgress
+        self.syncError = syncError
+        self.retrySync = retrySync
     }
 
     private var searchTerm: String { store.query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -97,22 +102,6 @@ struct TalksScreen: View {
                     .listRowBackground(Color.clear)
             }
 
-            if let syncProgress, syncProgress.state(for: .talks).isActive {
-                ModuleSyncProgressBanner(kind: .talks, state: syncProgress.state(for: .talks))
-                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
-            if let progress = pending.publishProgress {
-                PublishProgressBanner(progress: progress)
-                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                    .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 6, trailing: 18))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
             if let error = store.error {
                 ContentStatus(message: error) {
                     await store.refresh()
@@ -140,6 +129,13 @@ struct TalksScreen: View {
         .environment(\.defaultMinListRowHeight, 10)
         .appPageBackground()
         .appLargeNavigationTitle("说说")
+        .liveWorkActivityOverlay(
+            publishProgress: pending.publishProgress,
+            syncProgress: syncProgress,
+            syncError: syncError,
+            preferredModule: .talks,
+            onRetrySync: retrySync
+        )
         .safeAreaInset(edge: .top, spacing: 0) {
             if let notice {
                 Text(notice)
@@ -237,8 +233,15 @@ struct TalksScreen: View {
             openImage: { index in
                 Haptics.light()
                 let selection = TalkGallerySelection(post: post, index: index)
-                viewingSourceID = selection.sourceID
-                viewing = selection
+                if let photoLightbox {
+                    photoLightbox.present(
+                        items: selection.items,
+                        initialIndex: selection.initialIndex
+                    )
+                } else {
+                    viewingSourceID = selection.sourceID
+                    viewing = selection
+                }
             }
         )
         .contextMenu {
@@ -814,7 +817,11 @@ private struct TalkImageGrid: View {
                     .allowsHitTesting(false)
                 }
                 .clipped().clipShape(.rect(cornerRadius: 9)).contentShape(.rect)
-                .collectionZoomSource(id: TalkGallerySelection.sourceID(postID: postID, index: index), namespace: imageZoom)
+                .photoHeroSource(
+                    id: TalkGallerySelection.sourceID(postID: postID, index: index),
+                    cornerRadius: 9,
+                    contentMode: .fill
+                )
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityLabel("查看第\(index + 1)张图片")

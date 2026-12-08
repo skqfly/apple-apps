@@ -12,11 +12,15 @@ struct PhotosScreen: View {
     let library: ContentLibraryStore
     let canPublish: Bool
     var syncProgress: OfflineSyncProgress? = nil
+    var syncError: String? = nil
+    var retrySync: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.photoLightbox) private var photoLightbox
     @AppStorage("photos.wallLayout") private var wallLayoutRaw: String = PhotoWallLayout.standard.rawValue
     @State private var statusFilter: PhotoStatusFilter = ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") ? .unpublished : .all
+    @State private var showsPhotoPicker = false
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var gallery: PhotoGallery?
     @State private var scrollPhotoID: String?
@@ -145,20 +149,6 @@ struct PhotosScreen: View {
                             .transition(.motionChip(reduceMotion: reduceMotion))
                     }
 
-                    if let syncProgress, syncProgress.state(for: .photos).isActive {
-                        ModuleSyncProgressBanner(kind: .photos, state: syncProgress.state(for: .photos))
-                            .padding(.horizontal, AppPageLayout.horizontalInset)
-                            .padding(.vertical, 6)
-                            .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                    }
-
-                    if let progress = pending.publishProgress {
-                        PublishProgressBanner(progress: progress)
-                            .padding(.horizontal, AppPageLayout.horizontalInset)
-                            .padding(.vertical, 6)
-                            .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                    }
-
                     if let error = store.error {
                         errorNotice(error)
                             .padding(.horizontal, AppPageLayout.horizontalInset)
@@ -198,6 +188,14 @@ struct PhotosScreen: View {
             }
         }
         .appPageBackground()
+        .liveWorkActivityOverlay(
+            publishProgress: pending.publishProgress,
+            syncProgress: syncProgress,
+            syncError: syncError,
+            preferredModule: .photos,
+            onRetrySync: retrySync,
+            isHidden: isSelecting
+        )
         .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { topBarToolbar }
@@ -214,6 +212,12 @@ struct PhotosScreen: View {
         .onChange(of: store.photos) { _, photos in
             library.syncPhotos(photos, authoritative: store.hasRemoteSnapshot)
         }
+        .photosPicker(
+            isPresented: $showsPhotoPicker,
+            selection: $pickerItems,
+            maxSelectionCount: 10,
+            matching: .images
+        )
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await importPhotos(items) }
@@ -260,7 +264,7 @@ struct PhotosScreen: View {
         }
     }
 
-    // MARK: - Top Toolbar (iOS 26 Liquid Glass Capsule)
+    // MARK: - Top Toolbar (iOS 26 Split Liquid Glass Controls)
 
     @ToolbarContentBuilder
     private var topBarToolbar: some ToolbarContent {
@@ -287,33 +291,60 @@ struct PhotosScreen: View {
                         }
                     }
                 } label: {
-                    ToolbarActionIcon(
-                        allSelected ? "全部不选" : "全选",
-                        systemImage: allSelected ? "minus.square" : "checkmark.square"
-                    )
+                    Text(allSelected ? "全部不选" : "全选")
+                        .font(.body.weight(.medium))
                 }
                 .accessibilityLabel(allSelected ? "全部不选" : "全选")
             }
         } else {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 filterLayoutMenu
-                selectButton
-                addButton
+            }
+
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                selectAndAddButton
             }
         }
     }
 
     private var filterLayoutMenu: some View {
         Menu {
-            Section("筛选状态") {
+            ControlGroup {
+                Button {
+                    Haptics.light()
+                    showsPhotoPicker = true
+                } label: {
+                    Label("添加照片", systemImage: "photo.badge.plus")
+                }
+                .disabled(isBusy)
+                .accessibilityIdentifier("photo-add-button")
+
+                Button {
+                    Haptics.light()
+                    Task { await refresh() }
+                } label: {
+                    Label("刷新相册", systemImage: "arrow.clockwise")
+                }
+                .disabled(isBusy)
+            }
+
+            Section("筛选") {
                 statusMenuButton(.all, count: allCount)
                 statusMenuButton(.published, count: publishedCount)
                 statusMenuButton(.unpublished, count: unpublishedCount)
             }
 
-            Section("视图布局") {
-                layoutMenuButton(.standard)
-                layoutMenuButton(.gallery)
+            Section {
+                Menu {
+                    layoutMenuButton(.standard)
+                    layoutMenuButton(.gallery)
+                } label: {
+                    Label("显示选项", systemImage: "square.grid.2x2")
+                }
             }
 
             if statusFilter != .all {
@@ -330,13 +361,13 @@ struct PhotosScreen: View {
             }
         } label: {
             ToolbarActionIcon(
-                "筛选与视图",
+                "筛选与添加",
                 systemImage: statusFilter == .all
                     ? "line.3.horizontal.decrease"
                     : "line.3.horizontal.decrease.circle.fill"
             )
         }
-        .accessibilityLabel(statusFilter == .all ? "筛选与视图" : "已筛选：\(statusFilter.title)")
+        .accessibilityLabel(statusFilter == .all ? "筛选与添加" : "已筛选：\(statusFilter.title)")
         .accessibilityIdentifier("photo-filter-menu")
     }
 
@@ -372,26 +403,39 @@ struct PhotosScreen: View {
         .accessibilityIdentifier("photo-layout-\(option.rawValue)")
     }
 
-    private var selectButton: some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { isSelecting = true }
-            Haptics.medium()
-        } label: {
-            ToolbarActionIcon("选择照片", systemImage: "checkmark.circle")
-        }
-        .disabled(displayedWebsitePhotos.isEmpty || isBusy)
-        .accessibilityLabel("选择照片")
-        .accessibilityIdentifier("photo-select-button")
-    }
+    private var selectAndAddButton: some View {
+        Menu {
+            Button {
+                Haptics.light()
+                showsPhotoPicker = true
+            } label: {
+                Label("添加照片", systemImage: "photo.badge.plus")
+            }
+            .disabled(isBusy)
 
-    private var addButton: some View {
-        PhotosPicker(selection: $pickerItems, maxSelectionCount: 10, matching: .images) {
-            ToolbarActionIcon("添加照片", systemImage: "plus")
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { isSelecting = true }
+                Haptics.medium()
+            } label: {
+                Label("多选照片", systemImage: "checkmark.circle")
+            }
+            .disabled(displayedWebsitePhotos.isEmpty || isBusy)
+        } label: {
+            Text("选择")
+                .font(.body.weight(.medium))
+        } primaryAction: {
+            if displayedWebsitePhotos.isEmpty {
+                Haptics.light()
+                showsPhotoPicker = true
+            } else {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { isSelecting = true }
+                Haptics.medium()
+            }
         }
         .disabled(isBusy)
-        .accessibilityLabel("添加照片")
-        .accessibilityIdentifier("photo-add-button")
-        .accessibilityHint("导入到未发表，预览后可发表")
+        .accessibilityLabel("选择")
+        .accessibilityIdentifier("photo-select-button")
+        .accessibilityHint("轻点进入多选，长按可快速添加照片")
     }
 
     // MARK: - Minimal Active Filter Bar & Inline Notices
@@ -520,7 +564,7 @@ struct PhotosScreen: View {
         case .all:
             title = "暂无照片"
             symbol = "photo.on.rectangle.angled"
-            description = "点右上角 + 从系统相册导入照片，或下拉刷新。"
+            description = "点右上角筛选菜单或长按「选择」导入照片，或下拉刷新。"
         case .published:
             title = "暂无已发表照片"
             symbol = "photo.on.rectangle"
@@ -528,7 +572,7 @@ struct PhotosScreen: View {
         case .unpublished:
             title = "暂无未发表照片"
             symbol = "eye.slash"
-            description = "点右上角 + 从系统相册导入新照片。"
+            description = "点右上角筛选菜单或长按「选择」从系统相册导入新照片。"
         }
 
         return ContentUnavailableView {
@@ -551,6 +595,20 @@ struct PhotosScreen: View {
                         .background(Color.adaptiveAccent(colorScheme), in: Capsule())
                 }
                 .buttonStyle(CollectionPressStyle())
+            } else {
+                Button {
+                    Haptics.light()
+                    showsPhotoPicker = true
+                } label: {
+                    Label("添加照片", systemImage: "photo.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+                }
+                .buttonStyle(CollectionPressStyle())
+                .disabled(isBusy)
             }
         }
     }
@@ -628,7 +686,11 @@ struct PhotosScreen: View {
                     }
                 }
             }
-            .collectionZoomSource(id: PhotoSelection.local(draft).id, namespace: photoZoom)
+            .photoHeroSource(
+                id: PhotoSelection.local(draft).id,
+                cornerRadius: tileCornerRadius,
+                contentMode: .fill
+            )
             .opacity(isSelecting ? 0.55 : 1.0)
         }
         .buttonStyle(CollectionPressStyle())
@@ -803,7 +865,11 @@ struct PhotosScreen: View {
                 .overlay(alignment: .topTrailing) {
                     photoStatusBadge(for: photo)
                 }
-                .collectionZoomSource(id: PhotoSelection.website(photo).id, namespace: photoZoom)
+                .photoHeroSource(
+                    id: PhotoSelection.website(photo).id,
+                    cornerRadius: tileCornerRadius,
+                    contentMode: .fill
+                )
         }
         .buttonStyle(CollectionPressStyle())
         .scaleEffect(draggingPhotoID == photo.id ? 1.03 : 1)
@@ -1060,11 +1126,31 @@ struct PhotosScreen: View {
 
     private func open(_ photo: PhotoSelection) {
         Haptics.light()
-        gallery = PhotoGallery(
+        let nextGallery = PhotoGallery(
             selection: photo,
             photos: orderedWebsitePhotos,
             drafts: orderedDrafts
         )
+        if let photoLightbox {
+            photoLightbox.presentCustom(initialSourceID: photo.id) {
+                PhotoDetailScreen(
+                    selection: nextGallery.selection,
+                    store: store,
+                    repository: repository,
+                    pending: pending,
+                    library: library,
+                    canPublish: canPublish,
+                    photos: nextGallery.photos,
+                    drafts: nextGallery.drafts,
+                    zoomNamespace: photoZoom,
+                    onPhotoChange: { id in
+                        scrollPhotoID = id
+                    }
+                )
+            }
+        } else {
+            gallery = nextGallery
+        }
     }
 
     private func refresh() async {

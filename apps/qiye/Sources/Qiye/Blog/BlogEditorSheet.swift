@@ -2056,6 +2056,7 @@ private struct BlogArticlePreviewSheet: View {
                 }
             }
         }
+        .environment(\.photoLightbox, nil)
     }
 }
 

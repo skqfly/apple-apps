@@ -47,15 +47,6 @@ struct CollectionsScreen: View {
                 headerPulseSection
                     .motionStaggeredEntrance(index: 0)
 
-                if let syncProgress {
-                    RepoSyncProgressCard(
-                        progress: syncProgress,
-                        errorMessage: syncError,
-                        onRetry: retrySync
-                    )
-                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                }
-
                 if hasEditorialSpotlight {
                     editorialSpotlightSection
                 }
@@ -75,6 +66,13 @@ struct CollectionsScreen: View {
         .appPageBackground()
         .appLargeNavigationTitle("栖页")
         .toolbar { headerToolbar }
+        .liveWorkActivityOverlay(
+            publishProgress: pending.publishProgress,
+            syncProgress: syncProgress,
+            syncError: syncError,
+            preferredModule: nil,
+            onRetrySync: retrySync
+        )
         .sheet(item: $newEntry) { kind in
             DirectoryEditor(store: directory, kind: kind)
         }
@@ -252,10 +250,7 @@ struct CollectionsScreen: View {
         return VStack(alignment: .leading, spacing: 12) {
             editorialPulseHeader
 
-            if let progress = pending.publishProgress, pending.isCommitting {
-                PublishProgressBanner(progress: progress)
-                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-            } else if !pending.changes.isEmpty {
+            if !pending.isCommitting && !pending.changes.isEmpty {
                 oneTapPublishHero
                     .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             }
@@ -383,17 +378,28 @@ struct CollectionsScreen: View {
     @ViewBuilder
     private var pulseStatusCapsule: some View {
         if pending.isCommitting {
+            let fraction = pending.publishProgress?.fraction ?? 0.08
+            let pct = Int((min(1, max(0, fraction)) * 100).rounded())
             HStack(spacing: 5) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(onAccent)
-                Text("推送中")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(onAccent)
+                RingProgressView(progress: fraction, state: .active, size: 11.5, quietTint: true)
+                Text("推送 \(pct)%")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(accent, in: Capsule())
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.048),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
         } else if !pending.changes.isEmpty {
             HStack(spacing: 4) {
                 Text("\(pending.changes.count) 项待推")
@@ -406,6 +412,28 @@ struct CollectionsScreen: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(accent, in: Capsule())
+        } else if let syncProgress, !syncProgress.isSilentCheck, !syncProgress.isFinished {
+            let pct = Int((syncProgress.overallFraction * 100).rounded())
+            HStack(spacing: 5) {
+                RingProgressView(progress: syncProgress.overallFraction, state: .active, size: 11.5, quietTint: true)
+                Text("同步 \(pct)%")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.048),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
         } else {
             HStack(spacing: 3.5) {
                 Text("已同步")

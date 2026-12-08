@@ -24,13 +24,13 @@ struct GitHubLoginScreen: View {
                         MonochromeStatusPill(text: "已连接仓库", tone: .accented)
                     } label: {
                         HStack(spacing: 12) {
-                            MonochromeFormIcon(systemImage: "checkmark.shield")
+                            SettingsCircleIcon(systemImage: "checkmark.shield.fill", color: .green)
                             Text("授权状态")
                                 .foregroundStyle(.primary)
                         }
                     }
 
-                    FormInfoRow(title: "凭据存储", systemImage: "lock.shield", value: "仅本机钥匙串")
+                    FormInfoRow(title: "凭据存储", systemImage: "lock.shield.fill", value: "仅本机钥匙串", iconColor: .blue)
                 } header: {
                     Text("当前账户")
                 }
@@ -41,7 +41,7 @@ struct GitHubLoginScreen: View {
                         confirmsLogout = true
                     } label: {
                         HStack(spacing: 12) {
-                            MonochromeFormIcon(systemImage: "rectangle.portrait.and.arrow.right", isDestructive: true)
+                            SettingsCircleIcon(systemImage: "rectangle.portrait.and.arrow.right", color: .red)
                             Text("退出登录")
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(destructiveColor)
@@ -115,7 +115,8 @@ struct GitHubLoginScreen: View {
                     FormExternalLinkRow(
                         title: "前往 GitHub 创建 Fine-grained Token",
                         subtitle: "github.com/settings/personal-access-tokens",
-                        systemImage: "key.viewfinder",
+                        systemImage: "key.fill",
+                        iconColor: .blue,
                         destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!
                     )
 
@@ -149,7 +150,8 @@ struct GitHubLoginScreen: View {
                             FormExternalLinkRow(
                                 title: "创建 Classic Token",
                                 subtitle: "仅需勾选 public_repo 权限范围",
-                                systemImage: "key",
+                                systemImage: "key.fill",
+                                iconColor: .orange,
                                 destination: URL(string: "https://github.com/settings/tokens/new?scopes=public_repo&description=Qiye")!
                             )
                             .padding(.top, 10)
@@ -163,7 +165,7 @@ struct GitHubLoginScreen: View {
             if let error = store.error {
                 Section {
                     HStack(alignment: .top, spacing: 12) {
-                        MonochromeFormIcon(systemImage: "exclamationmark.triangle.fill", isDestructive: true)
+                        SettingsCircleIcon(systemImage: "exclamationmark.triangle.fill", color: .red)
                         Text(error)
                             .font(.subheadline)
                             .foregroundStyle(destructiveColor)
@@ -176,8 +178,6 @@ struct GitHubLoginScreen: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .appPageBackground()
         .appNavigationTitle("GitHub 账户")
         .alert("退出 GitHub 登录？", isPresented: $confirmsLogout) {
             Button("取消", role: .cancel) { }

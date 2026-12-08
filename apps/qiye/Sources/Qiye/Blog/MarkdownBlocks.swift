@@ -13,6 +13,7 @@ struct MarkdownBlocks: View {
     @Environment(\.localMediaResolver) private var localMediaResolver
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.photoLightbox) private var photoLightbox
     @State private var activeFigure: ArticleFigureSelection?
     @State private var activeFigureSourceID: String?
     @Namespace private var fallbackZoom
@@ -266,13 +267,22 @@ struct MarkdownBlocks: View {
                         if let onSelectImage {
                             onSelectImage(itemID)
                         } else {
-                            let index = galleryItems.firstIndex { $0.id == itemID } ?? 0
-                            activeFigureSourceID = itemID
-                            activeFigure = ArticleFigureSelection(initialIndex: index, sourceID: itemID)
+                            let items = galleryItems
+                            let index = items.firstIndex { $0.id == itemID } ?? 0
+                            if let photoLightbox {
+                                photoLightbox.present(items: items, initialIndex: index)
+                            } else {
+                                activeFigureSourceID = itemID
+                                activeFigure = ArticleFigureSelection(initialIndex: index, sourceID: itemID)
+                            }
                         }
                     } label: {
                         markdownImage(url: url, alt: alt)
-                            .collectionZoomSource(id: itemID, namespace: zoomNamespace ?? fallbackZoom)
+                            .photoHeroSource(
+                                id: itemID,
+                                cornerRadius: 12,
+                                contentMode: .fit
+                            )
                     }
                     .buttonStyle(CollectionPressStyle())
                     .accessibilityIdentifier("markdown-image-\(blockID)")

@@ -27,6 +27,7 @@ struct AppNavigationView: View {
     @State private var showingLoginSheet = false
     @State private var account: AccountStore
     @State private var showingAccount = ProcessInfo.processInfo.arguments.contains("--account")
+    @State private var photoLightbox = PhotoLightboxCoordinator()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -72,6 +73,10 @@ struct AppNavigationView: View {
         }
         .appPageBackground()
         .tint(.primary)
+        .environment(\.photoLightbox, photoLightbox)
+        .overlay {
+            PhotoLightboxOverlay(coordinator: photoLightbox)
+        }
         #if DEBUG
         .overlay {
             MotionTuningOverlay()
@@ -84,7 +89,7 @@ struct AppNavigationView: View {
                 offlineError: offlineError,
                 isSyncingOffline: isSyncingOffline,
                 syncProgress: offlineSyncProgress,
-                refreshOffline: refreshOfflineWebsite,
+                refreshOffline: { await refreshOfflineWebsite(silentWhenUpToDate: false) },
                 openStudio: {
                     showingAccount = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -142,7 +147,7 @@ struct AppNavigationView: View {
                 if offlineWebsite == nil, let saved = OfflineWebsite.current() {
                     applySnapshot(saved, authoritative: false)
                 }
-                await refreshOfflineWebsite()
+                await refreshOfflineWebsite(silentWhenUpToDate: offlineWebsite != nil)
             } else if !AppLaunchMode.allowsDemoContent {
                 syncDismissTask?.cancel()
                 offlineWebsite = nil
@@ -162,7 +167,7 @@ struct AppNavigationView: View {
             if phase == .active {
                 Task {
                     await account.refreshAuthorization()
-                    await refreshOfflineWebsite()
+                    await refreshOfflineWebsite(silentWhenUpToDate: offlineWebsite != nil)
                 }
             }
         }
@@ -204,18 +209,20 @@ struct AppNavigationView: View {
         library.syncTalks(talks.posts, authoritative: talks.hasRemoteSnapshot)
     }
 
-    private func refreshOfflineWebsite() async {
+    private func refreshOfflineWebsite(silentWhenUpToDate: Bool = false) async {
         guard account.currentToken() != nil, !isSyncingOffline else { return }
         syncDismissTask?.cancel()
         isSyncingOffline = true
         offlineError = nil
+        let startSilently = silentWhenUpToDate && offlineWebsite != nil
         if offlineSyncProgress == nil || offlineSyncProgress?.isFinished == true {
-            offlineSyncProgress = OfflineSyncProgress()
+            offlineSyncProgress = OfflineSyncProgress(isSilentCheck: startSilently)
         }
         defer { isSyncingOffline = false }
         do {
             let snapshot = try await offlineSync.sync(
                 repository: repository,
+                silentWhenUpToDate: startSilently,
                 onProgress: { progress in
                     Task { @MainActor in
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
@@ -242,10 +249,25 @@ struct AppNavigationView: View {
             if let snapshot, snapshot.directory != offlineWebsite?.directory {
                 applySnapshot(snapshot, authoritative: true)
             }
-            scheduleProgressDismiss()
-        } catch is CancellationError { }
-        catch let error as URLError where error.code == .cancelled { }
+            if offlineSyncProgress?.isSilentCheck == true {
+                offlineSyncProgress = nil
+            } else {
+                scheduleProgressDismiss()
+            }
+        } catch is CancellationError {
+            if offlineSyncProgress?.isSilentCheck == true {
+                offlineSyncProgress = nil
+            }
+        }
+        catch let error as URLError where error.code == .cancelled {
+            if offlineSyncProgress?.isSilentCheck == true {
+                offlineSyncProgress = nil
+            }
+        }
         catch {
+            if offlineSyncProgress?.isSilentCheck == true {
+                offlineSyncProgress = nil
+            }
             offlineError = "无法更新离线副本。\(error.localizedDescription)"
         }
     }
@@ -253,7 +275,7 @@ struct AppNavigationView: View {
     private func scheduleProgressDismiss() {
         syncDismissTask?.cancel()
         syncDismissTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(nanoseconds: 1_050_000_000)
             guard !Task.isCancelled, !isSyncingOffline, offlineError == nil else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                 offlineSyncProgress = nil
@@ -303,7 +325,7 @@ struct AppNavigationView: View {
                         authorName: account.name,
                         syncProgress: offlineSyncProgress,
                         syncError: offlineError,
-                        retrySync: { Task { await refreshOfflineWebsite() } },
+                        retrySync: { Task { await refreshOfflineWebsite(silentWhenUpToDate: false) } },
                         open: { target in selectedSection = target },
                         showAccount: { showingAccount = true },
                         showStudio: { showingStudio = true }
@@ -315,7 +337,9 @@ struct AppNavigationView: View {
                         pending: pending,
                         library: library,
                         canPublish: account.isSignedIn,
-                        syncProgress: offlineSyncProgress
+                        syncProgress: offlineSyncProgress,
+                        syncError: offlineError,
+                        retrySync: { Task { await refreshOfflineWebsite(silentWhenUpToDate: false) } }
                     )
                 case .blog:
                     BlogScreen(
@@ -324,7 +348,9 @@ struct AppNavigationView: View {
                         library: library,
                         canPublish: account.isSignedIn,
                         defaultAuthor: account.name,
-                        syncProgress: offlineSyncProgress
+                        syncProgress: offlineSyncProgress,
+                        syncError: offlineError,
+                        retrySync: { Task { await refreshOfflineWebsite(silentWhenUpToDate: false) } }
                     )
                 case .talks:
                     TalksScreen(
@@ -335,7 +361,9 @@ struct AppNavigationView: View {
                         canPublish: account.isSignedIn,
                         authorName: account.name,
                         avatarURL: account.avatarURL,
-                        syncProgress: offlineSyncProgress
+                        syncProgress: offlineSyncProgress,
+                        syncError: offlineError,
+                        retrySync: { Task { await refreshOfflineWebsite(silentWhenUpToDate: false) } }
                     )
                 }
             }

@@ -8,6 +8,8 @@ struct BlogScreen: View {
     let canPublish: Bool
     var defaultAuthor: String = "skqfly"
     var syncProgress: OfflineSyncProgress? = nil
+    var syncError: String? = nil
+    var retrySync: (() -> Void)? = nil
 
     @State private var statusFilter: ContentStatusFilter?
     @State private var category: String?
@@ -135,22 +137,6 @@ struct BlogScreen: View {
                     .listRowBackground(Color.clear)
             }
 
-            if let syncProgress, syncProgress.state(for: .blogs).isActive {
-                ModuleSyncProgressBanner(kind: .blogs, state: syncProgress.state(for: .blogs))
-                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                    .listRowInsets(EdgeInsets(top: 4, leading: AppPageLayout.horizontalInset, bottom: 6, trailing: AppPageLayout.horizontalInset))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
-            if let progress = pending.publishProgress {
-                PublishProgressBanner(progress: progress)
-                    .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
-                    .listRowInsets(EdgeInsets(top: 4, leading: AppPageLayout.horizontalInset, bottom: 6, trailing: AppPageLayout.horizontalInset))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
             if let error = store.error {
                 ContentStatus(message: error) {
                     await store.refresh()
@@ -183,6 +169,13 @@ struct BlogScreen: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 10)
         .appPageBackground()
+        .liveWorkActivityOverlay(
+            publishProgress: pending.publishProgress,
+            syncProgress: syncProgress,
+            syncError: syncError,
+            preferredModule: .blogs,
+            onRetrySync: retrySync
+        )
         .motionBackdropRecede(showingNewCategoryAlert)
         .appLargeNavigationTitle("博客")
         .safeAreaInset(edge: .top, spacing: 0) {

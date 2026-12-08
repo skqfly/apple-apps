@@ -34,15 +34,7 @@ struct AISettingsScreen: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    Image(systemName: "sparkles")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(onAccent)
-                        .frame(width: 40, height: 40)
-                        .background(
-                            accent,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .accessibilityHidden(true)
+                    SettingsCircleIcon(systemImage: "sparkles", color: .purple, size: 40)
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
@@ -183,9 +175,9 @@ struct AISettingsScreen: View {
 
                 if let feedback {
                     HStack(alignment: .top, spacing: 12) {
-                        MonochromeFormIcon(
+                        SettingsCircleIcon(
                             systemImage: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                            isDestructive: !feedback.ok
+                            color: feedback.ok ? .green : .red
                         )
                         Text(feedback.text)
                             .font(.footnote.weight(.medium))
@@ -201,7 +193,7 @@ struct AISettingsScreen: View {
                         confirmsClearKey = true
                     } label: {
                         HStack(spacing: 12) {
-                            MonochromeFormIcon(systemImage: "trash", isDestructive: true)
+                            SettingsCircleIcon(systemImage: "trash.fill", color: .red)
                             Text("清除已保存密钥")
                                 .foregroundStyle(destructiveColor)
                             Spacer()
@@ -212,19 +204,17 @@ struct AISettingsScreen: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .appPageBackground()
         .appNavigationTitle("AI 写作助手")
         .toolbar {
             if isPresentedInSheet {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.light()
                         dismiss()
                     } label: {
-                        ToolbarActionIcon("完成", systemImage: "checkmark")
+                        Text("完成")
+                            .font(.body.weight(.medium))
                     }
-                    .toolbarConfirmationStyle()
                     .accessibilityLabel("完成")
                 }
             }

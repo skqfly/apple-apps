@@ -30,7 +30,38 @@ enum AppVersionInfo {
     }
 }
 
-// MARK: - Unified Monochrome Grouped-Form Building Blocks
+// MARK: - Unified Settings & Grouped-Form Building Blocks
+
+/// Circular colorful SF Symbol badge inspired by iOS 26 Settings rows.
+struct SettingsCircleIcon: View {
+    let systemImage: String
+    let color: Color
+    var size: CGFloat = 30
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(color)
+                .overlay {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.18), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.45, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
 
 struct MonochromeFormIcon: View {
     let systemImage: String
@@ -64,22 +95,29 @@ struct MonochromeStatusPill: View {
         case accented
         case prominent
         case destructive
+        case solidProminent
+        case solidDestructive
     }
 
     let text: String
     var tone: Tone = .subtle
     @Environment(\.colorScheme) private var colorScheme
 
+    private var isSolidBadge: Bool {
+        tone == .solidProminent || tone == .solidDestructive
+    }
+
     var body: some View {
         let accent = Color.adaptiveAccent(colorScheme)
         let onAccent = Color.adaptiveOnAccent(colorScheme)
 
         Text(text)
-            .font(.caption.weight(.semibold).monospacedDigit())
+            .font(isSolidBadge ? .footnote.weight(.semibold).monospacedDigit() : .caption.weight(.semibold).monospacedDigit())
             .lineLimit(1)
             .foregroundStyle(foreground(accent: accent, onAccent: onAccent))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3.5)
+            .frame(minWidth: isSolidBadge ? 14 : 0)
+            .padding(.horizontal, isSolidBadge ? 8 : 9)
+            .padding(.vertical, isSolidBadge ? 3 : 3.5)
             .background(background(accent: accent), in: Capsule())
     }
 
@@ -93,6 +131,8 @@ struct MonochromeStatusPill: View {
             return onAccent
         case .destructive:
             return colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
+        case .solidProminent, .solidDestructive:
+            return .white
         }
     }
 
@@ -106,6 +146,10 @@ struct MonochromeStatusPill: View {
             return accent
         case .destructive:
             return Color.red.opacity(colorScheme == .dark ? 0.18 : 0.10)
+        case .solidProminent:
+            return .blue
+        case .solidDestructive:
+            return .red
         }
     }
 }
@@ -114,6 +158,7 @@ struct FormInfoRow: View {
     let title: String
     let systemImage: String
     let value: String
+    var iconColor: Color? = nil
     var isMonospaced: Bool = false
     var isMonospacedDigit: Bool = false
 
@@ -127,7 +172,11 @@ struct FormInfoRow: View {
                 .truncationMode(.middle)
         } label: {
             HStack(spacing: 12) {
-                MonochromeFormIcon(systemImage: systemImage)
+                if let iconColor {
+                    SettingsCircleIcon(systemImage: systemImage, color: iconColor)
+                } else {
+                    MonochromeFormIcon(systemImage: systemImage)
+                }
                 Text(title)
                     .foregroundStyle(.primary)
             }
@@ -149,12 +198,17 @@ struct FormExternalLinkRow: View {
     let title: String
     var subtitle: String? = nil
     let systemImage: String
+    var iconColor: Color? = nil
     let destination: URL
 
     var body: some View {
         Link(destination: destination) {
             HStack(spacing: 12) {
-                MonochromeFormIcon(systemImage: systemImage)
+                if let iconColor {
+                    SettingsCircleIcon(systemImage: systemImage, color: iconColor)
+                } else {
+                    MonochromeFormIcon(systemImage: systemImage)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.body)
@@ -185,13 +239,14 @@ struct WebsiteSettingsScreen: View {
     var body: some View {
         Form {
             Section {
-                FormInfoRow(title: "站点域名", systemImage: "globe", value: "mmddskq.top", isMonospaced: true)
-                FormInfoRow(title: "内容仓库", systemImage: "shippingbox", value: "skqfly/skqfly.github.io", isMonospaced: true)
-                FormInfoRow(title: "默认分支", systemImage: "arrow.triangle.branch", value: "main", isMonospaced: true)
+                FormInfoRow(title: "站点域名", systemImage: "globe", value: "mmddskq.top", iconColor: .teal, isMonospaced: true)
+                FormInfoRow(title: "内容仓库", systemImage: "shippingbox.fill", value: "skqfly/skqfly.github.io", iconColor: .blue, isMonospaced: true)
+                FormInfoRow(title: "默认分支", systemImage: "arrow.triangle.branch", value: "main", iconColor: .indigo, isMonospaced: true)
                 FormExternalLinkRow(
                     title: "在浏览器打开网站",
                     subtitle: "mmddskq.top",
-                    systemImage: "safari",
+                    systemImage: "safari.fill",
+                    iconColor: .cyan,
                     destination: URL(string: "https://mmddskq.top")!
                 )
             } header: {
@@ -199,18 +254,20 @@ struct WebsiteSettingsScreen: View {
             }
 
             Section {
-                FormInfoRow(title: "博客文章", systemImage: "doc.text", value: "GitHub · Markdown")
-                FormInfoRow(title: "说说与照片", systemImage: "photo.on.rectangle", value: "GitHub · 栖页发布")
+                FormInfoRow(title: "博客文章", systemImage: "doc.text.fill", value: "GitHub · Markdown", iconColor: .blue)
+                FormInfoRow(title: "说说与照片", systemImage: "photo.on.rectangle.angled", value: "GitHub · 栖页发布", iconColor: .green)
                 FormExternalLinkRow(
                     title: "查看 GitHub Pages 部署流水线",
                     subtitle: "GitHub Actions",
-                    systemImage: "bolt.horizontal.circle",
+                    systemImage: "bolt.horizontal.circle.fill",
+                    iconColor: .orange,
                     destination: DashboardService.actionsURL
                 )
                 FormExternalLinkRow(
                     title: "查看仓库提交历史",
                     subtitle: "commits/main",
                     systemImage: "clock.arrow.circlepath",
+                    iconColor: .purple,
                     destination: URL(string: "https://github.com/skqfly/skqfly.github.io/commits/main")!
                 )
             } header: {
@@ -219,7 +276,7 @@ struct WebsiteSettingsScreen: View {
 
             Section {
                 HStack(spacing: 12) {
-                    MonochromeFormIcon(systemImage: "person.text.rectangle")
+                    SettingsCircleIcon(systemImage: "person.text.rectangle.fill", color: .indigo)
                     Text("默认作者")
                         .foregroundStyle(.primary)
                         .fixedSize()
@@ -241,13 +298,15 @@ struct WebsiteSettingsScreen: View {
                 FormExternalLinkRow(
                     title: "作品项目页面",
                     subtitle: "mmddskq.top/projects",
-                    systemImage: "square.grid.2x2",
+                    systemImage: "square.grid.2x2.fill",
+                    iconColor: .blue,
                     destination: URL(string: "https://mmddskq.top/projects")!
                 )
                 FormExternalLinkRow(
                     title: "朋友与友链页面",
                     subtitle: "mmddskq.top/friends",
-                    systemImage: "person.2",
+                    systemImage: "person.2.fill",
+                    iconColor: .pink,
                     destination: URL(string: "https://mmddskq.top/friends")!
                 )
             } header: {
@@ -255,8 +314,6 @@ struct WebsiteSettingsScreen: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .appPageBackground()
         .appNavigationTitle("网站与部署信息")
     }
 }
@@ -289,9 +346,9 @@ struct AppearanceSettingsScreen: View {
                     selectAppearance("system")
                 } label: {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(
+                        SettingsCircleIcon(
                             systemImage: "circle.lefthalf.filled",
-                            isProminent: appearance == "system"
+                            color: .indigo
                         )
                         VStack(alignment: .leading, spacing: 2) {
                             Text("跟随系统")
@@ -305,7 +362,7 @@ struct AppearanceSettingsScreen: View {
                         if appearance == "system" {
                             Image(systemName: "checkmark")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                                .foregroundStyle(Color.blue)
                         }
                     }
                     .contentShape(Rectangle())
@@ -320,8 +377,6 @@ struct AppearanceSettingsScreen: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .appPageBackground()
         .appNavigationTitle("外观")
     }
 
@@ -498,9 +553,9 @@ struct AppInformationScreen: View {
             }
 
             Section {
-                FormInfoRow(title: "名称", systemImage: "app.badge", value: "栖页 Qiye")
-                FormInfoRow(title: "版本", systemImage: "tag", value: AppVersionInfo.shortVersion, isMonospacedDigit: true)
-                FormInfoRow(title: "构建号", systemImage: "hammer", value: AppVersionInfo.buildNumber, isMonospacedDigit: true)
+                FormInfoRow(title: "名称", systemImage: "app.badge.fill", value: "栖页 Qiye", iconColor: .blue)
+                FormInfoRow(title: "版本", systemImage: "tag.fill", value: AppVersionInfo.shortVersion, iconColor: .indigo, isMonospacedDigit: true)
+                FormInfoRow(title: "构建号", systemImage: "hammer.fill", value: AppVersionInfo.buildNumber, iconColor: .orange, isMonospacedDigit: true)
             } header: {
                 Text("应用信息")
             }
@@ -510,12 +565,14 @@ struct AppInformationScreen: View {
                     title: "应用源码",
                     subtitle: "github.com/skqfly/apple-apps",
                     systemImage: "chevron.left.forwardslash.chevron.right",
+                    iconColor: .purple,
                     destination: URL(string: "https://github.com/skqfly/apple-apps")!
                 )
                 FormExternalLinkRow(
                     title: "个人网站",
                     subtitle: "mmddskq.top",
                     systemImage: "globe",
+                    iconColor: .teal,
                     destination: URL(string: "https://mmddskq.top")!
                 )
             } header: {
@@ -523,8 +580,6 @@ struct AppInformationScreen: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .appPageBackground()
         .appNavigationTitle("关于栖页")
     }
 }

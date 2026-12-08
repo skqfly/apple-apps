@@ -41,7 +41,7 @@ struct BackupScreen: View {
                     .listRowBackground(Color.clear)
                 } else if isSyncingOffline {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(systemImage: "arrow.triangle.2.circlepath")
+                        SettingsCircleIcon(systemImage: "arrow.triangle.2.circlepath", color: .blue)
                         Text("正在保存网站内容…")
                             .foregroundStyle(.primary)
                         Spacer()
@@ -50,7 +50,7 @@ struct BackupScreen: View {
                     }
                 } else if let offlineError {
                     HStack(alignment: .top, spacing: 12) {
-                        MonochromeFormIcon(systemImage: "exclamationmark.triangle.fill", isDestructive: true)
+                        SettingsCircleIcon(systemImage: "exclamationmark.triangle.fill", color: .red)
                         Text(offlineError)
                             .font(.subheadline)
                             .foregroundStyle(destructiveColor)
@@ -59,9 +59,9 @@ struct BackupScreen: View {
                     .padding(.vertical, 2)
                 } else {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(
-                            systemImage: "internaldrive",
-                            isProminent: offlineWebsite != nil
+                        SettingsCircleIcon(
+                            systemImage: "internaldrive.fill",
+                            color: offlineWebsite != nil ? .green : .gray
                         )
                         Text(offlineWebsite == nil ? "尚未保存网站内容" : "已保存网站内容")
                             .foregroundStyle(.primary)
@@ -79,7 +79,7 @@ struct BackupScreen: View {
                         Task { await refreshOffline() }
                     } label: {
                         HStack(spacing: 12) {
-                            MonochromeFormIcon(systemImage: "arrow.clockwise")
+                            SettingsCircleIcon(systemImage: "arrow.clockwise", color: .blue)
                             Text("更新离线副本")
                                 .foregroundStyle(.primary)
                             Spacer()
@@ -100,7 +100,7 @@ struct BackupScreen: View {
                     Task { await exportToFiles() }
                 } label: {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(systemImage: "square.and.arrow.up")
+                        SettingsCircleIcon(systemImage: "square.and.arrow.up", color: .indigo)
                         Text("导出备份到文件")
                             .foregroundStyle(.primary)
                         Spacer()
@@ -114,7 +114,7 @@ struct BackupScreen: View {
                     showsImporter = true
                 } label: {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(systemImage: "square.and.arrow.down")
+                        SettingsCircleIcon(systemImage: "square.and.arrow.down", color: .teal)
                         Text("从文件恢复备份")
                             .foregroundStyle(.primary)
                         Spacer()
@@ -206,7 +206,7 @@ struct BackupScreen: View {
                     Task { await uploadToWebDAV() }
                 } label: {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(systemImage: "arrow.up.circle")
+                        SettingsCircleIcon(systemImage: "arrow.up.circle.fill", color: .blue)
                         Text("上传备份到 WebDAV")
                             .foregroundStyle(.primary)
                         Spacer()
@@ -220,7 +220,7 @@ struct BackupScreen: View {
                     Task { await downloadFromWebDAV() }
                 } label: {
                     HStack(spacing: 12) {
-                        MonochromeFormIcon(systemImage: "arrow.down.circle")
+                        SettingsCircleIcon(systemImage: "arrow.down.circle.fill", color: .green)
                         Text("从 WebDAV 下载并恢复")
                             .foregroundStyle(.primary)
                         Spacer()
@@ -241,8 +241,6 @@ struct BackupScreen: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .appPageBackground()
         .appNavigationTitle("备份与恢复")
         .task { webdavPassword = keychain.read() ?? "" }
         .sheet(isPresented: $showsFolderExporter) {

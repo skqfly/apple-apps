@@ -9,9 +9,13 @@ struct MediaViewerItem: Identifiable, Equatable, Sendable {
     var fallbackPreviewURL: URL? = nil
 }
 
-/// Present in a fullScreenCover. Supports native UIScrollView pinch/double-tap zoom,
-/// interactive pull-down dismiss, optional pull-up drawer trigger, horizontal paging,
-/// and single-tap immersive chrome toggle.
+/// WeChat-style full-screen media viewer with:
+/// - Exact thumbnail-to-fullscreen hero morphing (simultaneous frame, aspect-crop, and corner-radius transition)
+/// - Ghost-free source thumbnail hiding synced dynamically across horizontal paging
+/// - 2D finger-anchored interactive pan-to-dismiss with dynamic shrink (`1.0 -> 0.35`) and quadratic backdrop fade (`1.0 -> 0.0`)
+/// - Seamless handoff from dragged finger position straight back into the current page's thumbnail
+/// - Single-tap to dismiss back to thumbnail, double-tap to zoom at touch point, native UIScrollView pinch/pan zoom
+/// - Optional pull-up drawer trigger (for PhotoInfoSheet) and full Reduce Motion support.
 @MainActor
 struct MediaViewer: View {
     let items: [MediaViewerItem]
@@ -22,22 +26,46 @@ struct MediaViewer: View {
     var onSwipeUp: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.photoLightbox) private var lightbox
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.localMediaResolver) private var localMediaResolver
-    @Environment(\.usesCollectionZoom) private var usesCollectionZoom
 
     @State private var index: Int
-    @State private var hasEnteredPreview = false
-    @State private var previewOpacityVisible = false
+    @State private var phase: ViewerPhase = .opening
+    @State private var hasStartedEntrance = false
+
+    // Hero transition & 2D drag state (single source of truth for open, drag, snap-back, and close)
+    @State private var usesHeroImageLayer = false
+    @State private var heroFrame: CGRect = .zero
+    @State private var heroCornerRadius: CGFloat = 0
+    @State private var heroContentMode: ContentMode = .fill
+    @State private var heroOpacity: Double = 1.0
+    @State private var heroFallbackScale: CGFloat = 1.0
+    @State private var backdropOpacity: Double = 0.0
+    @State private var showsChrome = false
+    @State private var hidesStatusBar = true
+
+    // Cached/live images & viewport geometry
+    @State private var loadedImages: [String: UIImage] = [:]
+    @State private var lastContainerSize: CGSize = .zero
+    @State private var lastGlobalOrigin: CGPoint = .zero
+
+    // Interactive paging, zoom & drag state
     @State private var isZoomed = false
     @State private var zoomResetToken = 0
-    @GestureState private var isDragging = false
+    @GestureState private var isGestureActive = false
     @State private var pageOffset: CGFloat = 0
-    @State private var dismissOffset: CGFloat = 0
     @State private var pullUpOffset: CGFloat = 0
     @State private var dragAxis: DragAxis?
-    @State private var showsChrome = true
+    @State private var dragBeganTouch: CGPoint = .zero
+    @State private var dragBeganImageFrame: CGRect = .zero
+    @State private var fallbackDragOffset: CGSize = .zero
+    @State private var fallbackDragScale: CGFloat = 1.0
+
+    // Async tasks & actions
+    @State private var phaseTask: Task<Void, Never>?
+    @State private var chromeTask: Task<Void, Never>?
     @State private var isSaving = false
     @State private var feedback: String?
     @State private var showsFeedback = false
@@ -63,6 +91,13 @@ struct MediaViewer: View {
         _index = State(initialValue: min(max(initialIndex, 0), max(items.count - 1, 0)))
     }
 
+    private enum ViewerPhase: Equatable {
+        case opening
+        case interactive
+        case dragging
+        case closing
+    }
+
     private enum DragAxis {
         case horizontal
         case verticalDown
@@ -85,15 +120,14 @@ struct MediaViewer: View {
         items.indices.contains(index) ? offlineItem(items[index]) : nil
     }
 
-    private var chromeOpacity: Double {
-        guard showsChrome else { return 0 }
-        let downFade = max(0, 1 - dismissOffset / 140)
-        let upFade = max(0, 1 - abs(pullUpOffset) / 90)
-        return Double(min(downFade, upFade))
+    private var currentHeroImage: UIImage? {
+        current.flatMap { resolvedImage(for: $0) }
     }
 
-    private var backdropOpacity: Double {
-        Double(max(0.18, 1 - dismissOffset / 280))
+    private var chromeOpacity: Double {
+        guard showsChrome else { return 0 }
+        let upFade = max(0.0, 1.0 - Double(abs(pullUpOffset)) / 90.0)
+        return upFade
     }
 
     private var nearbyItems: [IndexedMediaItem] {
@@ -111,77 +145,121 @@ struct MediaViewer: View {
         return MediaViewerItem(id: item.id, url: original, previewURL: preview, fallbackPreviewURL: fallback)
     }
 
+    private func resolvedImage(for item: MediaViewerItem) -> UIImage? {
+        if let live = loadedImages[item.id] {
+            return live
+        }
+        if let cached = RemoteImageCache.shared.anyCachedImage(for: item.url, preferredPixelSize: 4_096) {
+            return cached
+        }
+        if let previewURL = item.previewURL,
+           let cached = RemoteImageCache.shared.anyCachedImage(for: previewURL, preferredPixelSize: 1_600) {
+            return cached
+        }
+        if let fallbackURL = item.fallbackPreviewURL,
+           let cached = RemoteImageCache.shared.anyCachedImage(for: fallbackURL, preferredPixelSize: 1_600) {
+            return cached
+        }
+        return nil
+    }
+
+    private func localSourceInfo(for itemID: String, size: CGSize, globalOrigin: CGPoint) -> PhotoHeroSourceInfo? {
+        let visibleGlobalBounds = CGRect(origin: globalOrigin, size: size)
+        guard let info = lightbox?.sourceInfo(for: itemID, within: visibleGlobalBounds) else { return nil }
+        let localFrame = info.frame.offsetBy(dx: -globalOrigin.x, dy: -globalOrigin.y)
+        return PhotoHeroSourceInfo(
+            frame: localFrame,
+            cornerRadius: info.cornerRadius,
+            contentMode: info.contentMode,
+            token: info.token
+        )
+    }
+
+    private static func aspectFitRect(for imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard containerSize.width > 0, containerSize.height > 0 else { return .zero }
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return CGRect(origin: .zero, size: containerSize)
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let width = imageSize.width * scale
+        let height = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - width) * 0.5,
+            y: (containerSize.height - height) * 0.5,
+            width: width,
+            height: height
+        )
+    }
+
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if current != nil {
-                    imagePages(size: geometry.size)
-                        .motionBackdropRecede(isBackdropReceded)
-                        .simultaneousGesture(
-                            dragGesture(size: geometry.size),
-                            including: isZoomed ? .subviews : .all
-                        )
-                        .accessibilityLabel("照片，第 \(index + 1) 张，共 \(items.count) 张")
-                        .accessibilityHint(
-                            onSwipeUp != nil
-                                ? "单击隐藏或显示工具栏，左右滑动切换，双击缩放，向上滑动查看详情，向下滑动关闭"
-                                : "单击隐藏或显示工具栏，左右滑动切换，双击缩放，向下滑动关闭"
-                        )
-                        .accessibilityAdjustableAction { direction in
-                            switch direction {
-                            case .increment: turnPage(by: 1)
-                            case .decrement: turnPage(by: -1)
-                            @unknown default: break
-                            }
+        ZStack {
+            // Full-bleed canvas layer in true screen coordinates for pixel-accurate hero alignment
+            GeometryReader { fullGeo in
+                let size = fullGeo.size
+                let globalOrigin = fullGeo.frame(in: .global).origin
+
+                ZStack {
+                    Color.black
+                        .opacity(backdropOpacity)
+                        .ignoresSafeArea()
+
+                    if current != nil {
+                        imagePages(size: size)
+                            .opacity(usesHeroImageLayer ? 0 : heroOpacity)
+                            .allowsHitTesting(!usesHeroImageLayer && phase == .interactive)
+                            .motionBackdropRecede(isBackdropReceded)
+
+                        if usesHeroImageLayer, let heroImage = currentHeroImage {
+                            heroImageLayer(image: heroImage, containerSize: size)
                         }
-                } else {
-                    ContentUnavailableView("暂无照片", systemImage: "photo")
+                    } else {
+                        ContentUnavailableView("暂无照片", systemImage: "photo")
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+                .contentShape(.rect)
+                .simultaneousGesture(
+                    dragGesture(size: size, globalOrigin: globalOrigin),
+                    including: (isZoomed || phase == .closing || phase == .opening) ? .subviews : .all
+                )
+                .accessibilityLabel("照片，第 \(index + 1) 张，共 \(items.count) 张")
+                .accessibilityHint(
+                    onSwipeUp != nil
+                        ? "单击关闭，左右滑动切换，双击缩放，向上滑动查看详情，向下拖拽关闭"
+                        : "单击关闭，左右滑动切换，双击缩放，向下拖拽关闭"
+                )
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: turnPage(by: 1)
+                    case .decrement: turnPage(by: -1)
+                    @unknown default: break
+                    }
+                }
+                .onAppear {
+                    lastContainerSize = size
+                    lastGlobalOrigin = globalOrigin
+                    if !hasStartedEntrance, size.width > 0, size.height > 0 {
+                        startOpenTransition(size: size, globalOrigin: globalOrigin)
+                    }
+                }
+                .onChange(of: size) { _, newSize in
+                    lastContainerSize = newSize
+                    lastGlobalOrigin = fullGeo.frame(in: .global).origin
+                    if !hasStartedEntrance, newSize.width > 0, newSize.height > 0 {
+                        startOpenTransition(size: newSize, globalOrigin: lastGlobalOrigin)
+                    }
                 }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .background {
-                Color.black.opacity(backdropOpacity).ignoresSafeArea()
-            }
-            .overlay(alignment: .topLeading) {
-                Button {
-                    dismiss()
-                } label: {
-                    ActionIcon("关闭", systemImage: "xmark")
-                        .foregroundStyle(.white)
-                        .liquidGlassCircle()
-                }
-                .buttonStyle(CollectionPressStyle())
-                .disabled(!allowsDismissal || !showsChrome)
-                .motionPreviewChrome(isShown: showsChrome, edgeOffsetY: -3)
-                .opacity(chromeOpacity)
-                .allowsHitTesting(showsChrome)
-                .accessibilityLabel("关闭")
-                .accessibilityIdentifier("media-viewer-close")
-                .padding(20)
-            }
-            .overlay(alignment: .top) {
-                if items.count > 1 {
-                    counterPill
-                        .padding(.top, 28)
-                        .motionPreviewChrome(isShown: showsChrome, edgeOffsetY: -3)
-                        .opacity(chromeOpacity)
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                controls
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 16)
-                    .motionPreviewChrome(isShown: showsChrome, edgeOffsetY: 3)
-                    .opacity(chromeOpacity)
-                    .allowsHitTesting(showsChrome)
-            }
+            .ignoresSafeArea()
+
+            // Safe-area-respecting chrome layer (top close, centered page counter, bottom actions)
+            chromeOverlay
         }
         .presentationBackground(.clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("media-viewer")
         .preferredColorScheme(.dark)
-        .statusBarHidden()
+        .statusBarHidden(hidesStatusBar)
         .interactiveDismissDisabled(!allowsDismissal || isZoomed)
         .alert("照片", isPresented: $showsFeedback) {
             Button("好", role: .cancel) { }
@@ -191,44 +269,80 @@ struct MediaViewer: View {
         }
         .onChange(of: index) { _, value in
             isZoomed = false
+            if items.indices.contains(value) {
+                lightbox?.hiddenSourceID = items[value].id
+            }
             onIndexChange?(value)
         }
-        .onChange(of: isDragging) { _, active in
-            guard !active, dragAxis != nil else { return }
-            dragAxis = nil
-            animate {
-                pageOffset = 0
-                dismissOffset = 0
-                pullUpOffset = 0
+        .onChange(of: isGestureActive) { _, active in
+            guard !active else { return }
+            if phase == .dragging {
+                dragAxis = nil
+                cancelDragDismiss()
+            } else if dragAxis != nil {
+                dragAxis = nil
+                animate {
+                    pageOffset = 0
+                    pullUpOffset = 0
+                }
             }
         }
-        .onAppear {
-            playPreviewEntrance(resetFirst: false)
+        .onChange(of: lightbox?.dismissRequestNonce ?? 0) { oldValue, newValue in
+            if newValue != oldValue {
+                initiateDismiss(fromDragging: false)
+            }
         }
         .onChange(of: MotionTokens.shared.replayNonce) { _, _ in
-            if MotionTokens.shared.lastReplayKind == .preview {
-                playPreviewEntrance(resetFirst: true)
+            if MotionTokens.shared.lastReplayKind == .preview,
+               lastContainerSize.width > 0, lastContainerSize.height > 0 {
+                hasStartedEntrance = false
+                startOpenTransition(size: lastContainerSize, globalOrigin: lastGlobalOrigin)
             }
         }
-        .onDisappear { shareTask?.cancel() }
+        .onDisappear {
+            phaseTask?.cancel()
+            chromeTask?.cancel()
+            shareTask?.cancel()
+        }
     }
 
-    private func playPreviewEntrance(resetFirst: Bool) {
-        let tokens = MotionTokens.shared
-        if usesCollectionZoom && !resetFirst {
-            hasEnteredPreview = true
-            previewOpacityVisible = true
-            return
+    // MARK: - Safe-Area Chrome Layer
+
+    private var chromeOverlay: some View {
+        ZStack {
+            Color.clear
+                .allowsHitTesting(false)
         }
-        if resetFirst || !hasEnteredPreview {
-            hasEnteredPreview = false
-            previewOpacityVisible = false
-            withAnimation(tokens.previewSpring(reduceMotion: reduceMotion)) {
-                hasEnteredPreview = true
+        .overlay(alignment: .topLeading) {
+            Button {
+                initiateDismiss(fromDragging: false)
+            } label: {
+                ActionIcon("关闭", systemImage: "xmark")
+                    .foregroundStyle(.white)
+                    .liquidGlassCircle()
             }
-            withAnimation(tokens.previewOpacityAnimation()) {
-                previewOpacityVisible = true
+            .buttonStyle(CollectionPressStyle())
+            .disabled(!allowsDismissal || !showsChrome || phase == .closing)
+            .opacity(chromeOpacity)
+            .allowsHitTesting(showsChrome && phase != .closing)
+            .accessibilityLabel("关闭")
+            .accessibilityIdentifier("media-viewer-close")
+            .padding(20)
+        }
+        .overlay(alignment: .top) {
+            if items.count > 1 {
+                counterPill
+                    .padding(.top, 28)
+                    .opacity(chromeOpacity)
+                    .allowsHitTesting(false)
             }
+        }
+        .overlay(alignment: .bottom) {
+            controls
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .opacity(chromeOpacity)
+                .allowsHitTesting(showsChrome && phase != .closing)
         }
     }
 
@@ -252,10 +366,30 @@ struct MediaViewer: View {
         }
     }
 
+    // MARK: - Hero Image Layer & Interactive Pages
+
+    @ViewBuilder
+    private func heroImageLayer(image: UIImage, containerSize: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: max(0, heroCornerRadius), style: .continuous)
+        let rendered = Image(uiImage: image).resizable()
+        Group {
+            if heroContentMode == .fill {
+                rendered.scaledToFill()
+            } else {
+                rendered.scaledToFit()
+            }
+        }
+        .frame(width: max(heroFrame.width, 1), height: max(heroFrame.height, 1))
+        .clipped()
+        .clipShape(shape)
+        .scaleEffect(heroFallbackScale)
+        .opacity(heroOpacity)
+        .position(x: heroFrame.midX, y: heroFrame.midY)
+        .allowsHitTesting(false)
+    }
+
     private func imagePages(size: CGSize) -> some View {
         let pageStride = size.width + 16
-        let dismissScale: CGFloat = reduceMotion ? 1.0 : (1 - min(dismissOffset / max(size.height * 2.2, 1), 0.24))
-        let entranceScale: CGFloat = (reduceMotion || hasEnteredPreview) ? 1.0 : CGFloat(MotionTokens.shared.previewStartScale)
         return ZStack {
             ForEach(nearbyItems) { entry in
                 let isCurrent = entry.position == index
@@ -270,16 +404,23 @@ struct MediaViewer: View {
                             isZoomed = zoomed
                         }
                     },
-                    onSingleTap: toggleChrome
+                    onSingleTap: {
+                        guard isCurrent, phase == .interactive, allowsDismissal else { return }
+                        initiateDismiss(fromDragging: false)
+                    },
+                    onImageLoaded: { image in
+                        if loadedImages[entry.item.id] !== image {
+                            loadedImages[entry.item.id] = image
+                        }
+                    }
                 )
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(entry.position - index) * pageStride + pageOffset)
                 .accessibilityHidden(!isCurrent)
             }
         }
-        .offset(y: dismissOffset + pullUpOffset)
-        .scaleEffect(dismissScale * entranceScale)
-        .opacity(previewOpacityVisible ? 1 : 0)
+        .offset(x: fallbackDragOffset.width, y: fallbackDragOffset.height + pullUpOffset)
+        .scaleEffect(fallbackDragScale * heroFallbackScale)
         .frame(width: size.width, height: size.height)
         .contentShape(.rect)
         .clipped()
@@ -294,7 +435,6 @@ struct MediaViewer: View {
                     ActionIcon("分享照片", systemImage: "square.and.arrow.up")
                 }
             }
-            .motionToolbarButton(index: 0)
             .disabled(current == nil || isPreparingShare)
             .accessibilityLabel("分享照片")
 
@@ -307,46 +447,264 @@ struct MediaViewer: View {
                     ActionIcon("保存到系统相册", systemImage: "square.and.arrow.down")
                 }
             }
-            .motionToolbarButton(index: 1)
             .disabled(current == nil || isSaving)
             .accessibilityLabel("保存到系统相册")
 
             if let actions {
                 actions
-                    .motionToolbarButton(index: 2)
             }
         }
         .buttonStyle(CollectionPressStyle())
         .foregroundStyle(.white)
     }
 
-    private func dragGesture(size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 10)
-            .updating($isDragging) { _, active, _ in active = true }
+    // MARK: - WeChat-Style Open / Close / Snap-Back Transitions
+
+    private func startOpenTransition(size: CGSize, globalOrigin: CGPoint) {
+        hasStartedEntrance = true
+        phaseTask?.cancel()
+        chromeTask?.cancel()
+
+        guard let item = current else {
+            phase = .interactive
+            backdropOpacity = 1.0
+            showsChrome = true
+            return
+        }
+
+        lightbox?.hiddenSourceID = item.id
+        let image = resolvedImage(for: item)
+        let source = localSourceInfo(for: item.id, size: size, globalOrigin: globalOrigin)
+        let timeScale = MotionTokens.shared.timeMultiplier(for: .preview)
+
+        if let image, let source, !reduceMotion {
+            let targetRect = Self.aspectFitRect(for: image.size, in: size)
+            var seed = Transaction(animation: nil)
+            seed.disablesAnimations = true
+            withTransaction(seed) {
+                phase = .opening
+                usesHeroImageLayer = true
+                heroFrame = source.frame
+                heroCornerRadius = source.cornerRadius
+                heroContentMode = source.contentMode
+                heroOpacity = 1.0
+                heroFallbackScale = 1.0
+                backdropOpacity = 0.0
+                showsChrome = false
+                hidesStatusBar = true
+            }
+
+            let openDuration = 0.28 * timeScale
+            phaseTask = Task { @MainActor in
+                // Commit exact source thumbnail rect on frame 0 before expanding
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard !Task.isCancelled, phase == .opening else { return }
+
+                withAnimation(.spring(response: openDuration, dampingFraction: 0.90)) {
+                    heroFrame = targetRect
+                    heroCornerRadius = 0
+                    backdropOpacity = 1.0
+                }
+
+                chromeTask = Task { @MainActor in
+                    let chromeDelay = UInt64(max(0.06, 0.08 * timeScale) * 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: chromeDelay)
+                    guard !Task.isCancelled, phase == .opening || phase == .interactive else { return }
+                    withAnimation(.easeOut(duration: 0.16 * timeScale)) {
+                        showsChrome = true
+                    }
+                }
+
+                let settleNs = UInt64((openDuration + 0.03) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: settleNs)
+                guard !Task.isCancelled, phase == .opening else { return }
+
+                var handoff = Transaction(animation: nil)
+                handoff.disablesAnimations = true
+                withTransaction(handoff) {
+                    usesHeroImageLayer = false
+                    phase = .interactive
+                    showsChrome = true
+                }
+            }
+        } else {
+            var seed = Transaction(animation: nil)
+            seed.disablesAnimations = true
+            withTransaction(seed) {
+                phase = .interactive
+                usesHeroImageLayer = false
+                heroFallbackScale = reduceMotion ? 1.0 : 0.92
+                heroOpacity = 0.0
+                backdropOpacity = 0.0
+                showsChrome = false
+                hidesStatusBar = true
+            }
+            withAnimation(
+                reduceMotion
+                    ? .easeOut(duration: 0.14)
+                    : .spring(response: 0.26 * timeScale, dampingFraction: 0.92)
+            ) {
+                heroFallbackScale = 1.0
+                heroOpacity = 1.0
+                backdropOpacity = 1.0
+                showsChrome = true
+            }
+        }
+    }
+
+    private func initiateDismiss(fromDragging: Bool) {
+        guard (allowsDismissal || fromDragging), phase != .closing else { return }
+        phaseTask?.cancel()
+        chromeTask?.cancel()
+
+        let size = lastContainerSize
+        let globalOrigin = lastGlobalOrigin
+        let timeScale = MotionTokens.shared.timeMultiplier(for: .preview)
+
+        let currentItem = current
+        let image = currentItem.flatMap { resolvedImage(for: $0) }
+        let targetSource = currentItem.flatMap { localSourceInfo(for: $0.id, size: size, globalOrigin: globalOrigin) }
+
+        withAnimation(.easeOut(duration: 0.10)) {
+            showsChrome = false
+        }
+        hidesStatusBar = false
+
+        if let image, let targetSource, !reduceMotion, size.width > 0, size.height > 0 {
+            let startFrame: CGRect
+            if (fromDragging || phase == .opening) && usesHeroImageLayer && heroFrame.width > 1 {
+                startFrame = heroFrame
+            } else {
+                startFrame = Self.aspectFitRect(for: image.size, in: size)
+            }
+
+            let needsFrameSeed = !fromDragging && phase != .opening
+            var seed = Transaction(animation: nil)
+            seed.disablesAnimations = true
+            withTransaction(seed) {
+                lightbox?.hiddenSourceID = currentItem?.id
+                phase = .closing
+                usesHeroImageLayer = true
+                heroFrame = startFrame
+                heroCornerRadius = 0
+                heroContentMode = targetSource.contentMode
+                heroOpacity = 1.0
+                heroFallbackScale = 1.0
+                if isZoomed {
+                    isZoomed = false
+                    zoomResetToken += 1
+                }
+            }
+
+            let closeDuration = 0.27 * timeScale
+            phaseTask = Task { @MainActor in
+                if needsFrameSeed {
+                    try? await Task.sleep(nanoseconds: 16_000_000)
+                    guard !Task.isCancelled else { return }
+                }
+                withAnimation(.spring(response: closeDuration, dampingFraction: 0.90)) {
+                    heroFrame = targetSource.frame
+                    heroCornerRadius = targetSource.cornerRadius
+                    backdropOpacity = 0.0
+                }
+                let settleNs = UInt64((closeDuration + 0.02) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: settleNs)
+                guard !Task.isCancelled else { return }
+                completeDismissal()
+            }
+        } else {
+            phase = .closing
+            let closeDuration = reduceMotion ? 0.14 : (0.20 * timeScale)
+            withAnimation(.easeIn(duration: closeDuration)) {
+                backdropOpacity = 0.0
+                heroOpacity = 0.0
+                if !reduceMotion {
+                    heroFallbackScale = 0.84
+                    fallbackDragScale = min(fallbackDragScale, 0.84)
+                }
+            }
+            phaseTask = Task { @MainActor in
+                let settleNs = UInt64((closeDuration + 0.02) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: settleNs)
+                guard !Task.isCancelled else { return }
+                completeDismissal()
+            }
+        }
+    }
+
+    private func cancelDragDismiss() {
+        guard phase == .dragging else { return }
+        let timeScale = MotionTokens.shared.timeMultiplier(for: .preview)
+        let restoreDuration = 0.26 * timeScale
+        let targetRect = dragBeganImageFrame
+
+        phaseTask?.cancel()
+        withAnimation(.spring(response: restoreDuration, dampingFraction: 0.86)) {
+            if usesHeroImageLayer && targetRect.width > 1 {
+                heroFrame = targetRect
+                heroCornerRadius = 0
+            }
+            fallbackDragOffset = .zero
+            fallbackDragScale = 1.0
+            backdropOpacity = 1.0
+            showsChrome = true
+        }
+        hidesStatusBar = true
+
+        phaseTask = Task { @MainActor in
+            let settleNs = UInt64((restoreDuration + 0.02) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: settleNs)
+            guard !Task.isCancelled, phase == .dragging else { return }
+            var handoff = Transaction(animation: nil)
+            handoff.disablesAnimations = true
+            withTransaction(handoff) {
+                usesHeroImageLayer = false
+                phase = .interactive
+            }
+        }
+    }
+
+    private func completeDismissal() {
+        if let lightbox, lightbox.presentation != nil {
+            lightbox.finishDismiss()
+        } else {
+            dismiss()
+        }
+    }
+
+    // MARK: - 2D Finger-Anchored Drag-to-Dismiss & Horizontal Paging Gesture
+
+    private func dragGesture(size: CGSize, globalOrigin: CGPoint) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+            .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
-                guard !isZoomed else { return }
+                guard !isZoomed, phase == .interactive || phase == .dragging else { return }
+                lastContainerSize = size
+                lastGlobalOrigin = globalOrigin
+
                 let translation = value.translation
                 if dragAxis == nil {
-                    guard abs(translation.width) + abs(translation.height) >= 12 else { return }
-                    if abs(translation.width) > abs(translation.height) * 1.15, items.count > 1 {
+                    guard abs(translation.width) + abs(translation.height) >= 10 else { return }
+                    if abs(translation.width) > abs(translation.height) * 1.1, items.count > 1 {
                         dragAxis = .horizontal
                     } else if translation.height > 0, allowsDismissal {
                         dragAxis = .verticalDown
+                        beginInteractiveDismissDrag(startLocation: value.startLocation, size: size)
                     } else if translation.height < 0, onSwipeUp != nil {
                         dragAxis = .verticalUp
                     } else {
                         dragAxis = .ignored
                     }
                 }
+
                 switch dragAxis {
                 case .horizontal:
-                    let atEdge = (index == 0 && translation.width > 0) || (index == items.count - 1 && translation.width < 0)
-                    pageOffset = translation.width * (atEdge ? 0.24 : 1)
+                    let atEdge = (index == 0 && translation.width > 0)
+                        || (index == items.count - 1 && translation.width < 0)
+                    pageOffset = translation.width * (atEdge ? 0.24 : 1.0)
                 case .verticalDown:
-                    dismissOffset = max(translation.height, 0)
-                    pullUpOffset = 0
+                    updateInteractiveDismissDrag(value: value, size: size)
                 case .verticalUp:
-                    dismissOffset = 0
                     pullUpOffset = -min(abs(min(translation.height, 0)) * 0.35, 52)
                 case .ignored, nil:
                     break
@@ -357,11 +715,15 @@ struct MediaViewer: View {
                 dragAxis = nil
                 switch finishedAxis {
                 case .verticalDown:
-                    if value.translation.height > 100
-                        || (value.translation.height > 32 && value.predictedEndTranslation.height > 240) {
-                        dismiss()
+                    let dy = value.translation.height
+                    let predictedDY = value.predictedEndTranslation.height
+                    let isReversingUpward = predictedDY < dy - 50
+                    let shouldDismiss = (dy > 85 && !isReversingUpward)
+                        || (dy > 20 && predictedDY > 220)
+                    if shouldDismiss {
+                        initiateDismiss(fromDragging: true)
                     } else {
-                        animate { dismissOffset = 0 }
+                        cancelDragDismiss()
                     }
                 case .verticalUp:
                     let shouldOpenDrawer = value.translation.height < -56
@@ -388,13 +750,83 @@ struct MediaViewer: View {
                         animate { pageOffset = 0 }
                     }
                 case .ignored, nil:
-                    animate {
-                        pageOffset = 0
-                        dismissOffset = 0
-                        pullUpOffset = 0
+                    if phase == .dragging {
+                        cancelDragDismiss()
+                    } else {
+                        animate {
+                            pageOffset = 0
+                            pullUpOffset = 0
+                        }
                     }
                 }
             }
+    }
+
+    private func beginInteractiveDismissDrag(startLocation: CGPoint, size: CGSize) {
+        phaseTask?.cancel()
+        chromeTask?.cancel()
+        dragBeganTouch = startLocation
+
+        if let currentItem = current {
+            lightbox?.hiddenSourceID = currentItem.id
+        }
+
+        if let image = currentHeroImage {
+            let fitted = Self.aspectFitRect(for: image.size, in: size)
+            dragBeganImageFrame = fitted
+            var seed = Transaction(animation: nil)
+            seed.disablesAnimations = true
+            withTransaction(seed) {
+                phase = .dragging
+                usesHeroImageLayer = true
+                heroFrame = fitted
+                heroCornerRadius = 0
+                heroContentMode = .fill
+                heroOpacity = 1.0
+                heroFallbackScale = 1.0
+            }
+        } else {
+            dragBeganImageFrame = CGRect(origin: .zero, size: size)
+            phase = .dragging
+            usesHeroImageLayer = false
+        }
+
+        withAnimation(.easeOut(duration: 0.10)) {
+            showsChrome = false
+        }
+        hidesStatusBar = false
+    }
+
+    /// Lantern / YBImageBrowser finger-anchored 2D scaling math:
+    /// Keeps the exact point on the photo touched at gesture start glued under the user's finger
+    /// while scaling smoothly down to `0.35` and fading the black backdrop quadratically to `0.0`.
+    private func updateInteractiveDismissDrag(value: DragGesture.Value, size: CGSize) {
+        let dy = max(0, value.translation.height)
+        let screenHeight = max(size.height, 1)
+
+        let scale: CGFloat = reduceMotion
+            ? 1.0
+            : min(1.0, max(0.35, 1.0 - dy / (screenHeight * 0.95)))
+
+        let fadeProgress = min(1.0, max(0.0, dy / (screenHeight * 0.56)))
+        let alpha = (1.0 - fadeProgress) * (1.0 - fadeProgress)
+
+        if usesHeroImageLayer, dragBeganImageFrame.width > 1, dragBeganImageFrame.height > 1 {
+            let began = dragBeganImageFrame
+            let xRate = min(max((dragBeganTouch.x - began.minX) / began.width, 0), 1)
+            let yRate = min(max((dragBeganTouch.y - began.minY) / began.height, 0), 1)
+            let newWidth = began.width * scale
+            let newHeight = began.height * scale
+            let newX = value.location.x - xRate * newWidth
+            let newY = value.location.y - yRate * newHeight
+            heroFrame = CGRect(x: newX, y: newY, width: newWidth, height: newHeight)
+        } else {
+            fallbackDragOffset = value.translation
+            fallbackDragScale = scale
+        }
+
+        backdropOpacity = Double(alpha)
+        pullUpOffset = 0
     }
 
     private func turnPage(by delta: Int) {
@@ -402,21 +834,9 @@ struct MediaViewer: View {
         animate {
             index = next
             pageOffset = 0
-            dismissOffset = 0
             pullUpOffset = 0
             isZoomed = false
             zoomResetToken += 1
-        }
-    }
-
-    private func toggleChrome() {
-        let tokens = MotionTokens.shared
-        let next = !showsChrome
-        let anim = next
-            ? tokens.easeOutCurve(duration: tokens.duration(tokens.toolbarSurfaceSettle, for: .toolbar))
-            : tokens.exitAnimation(for: .toolbar, reduceMotion: reduceMotion)
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : anim) {
-            showsChrome = next
         }
     }
 
@@ -497,11 +917,13 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
     let reduceMotion: Bool
     let onZoomStateChange: (Bool) -> Void
     let onSingleTap: () -> Void
+    let onImageLoaded: (UIImage) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             onZoomStateChange: onZoomStateChange,
             onSingleTap: onSingleTap,
+            onImageLoaded: onImageLoaded,
             reduceMotion: reduceMotion
         )
     }
@@ -518,6 +940,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onZoomStateChange = onZoomStateChange
         coordinator.onSingleTap = onSingleTap
+        coordinator.onImageLoaded = onImageLoaded
         coordinator.reduceMotion = reduceMotion
         coordinator.load(item: item, force: false)
 
@@ -537,6 +960,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var onZoomStateChange: (Bool) -> Void
         var onSingleTap: () -> Void
+        var onImageLoaded: (UIImage) -> Void
         var reduceMotion: Bool
         var lastResetToken = 0
 
@@ -551,10 +975,12 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
         init(
             onZoomStateChange: @escaping (Bool) -> Void,
             onSingleTap: @escaping () -> Void,
+            onImageLoaded: @escaping (UIImage) -> Void,
             reduceMotion: Bool
         ) {
             self.onZoomStateChange = onZoomStateChange
             self.onSingleTap = onSingleTap
+            self.onImageLoaded = onImageLoaded
             self.reduceMotion = reduceMotion
             super.init()
         }
@@ -619,6 +1045,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
             // Synchronous 0ms cache lookup eliminates any black flash when opening from a grid.
             if let exactFull = RemoteImageCache.shared.image(for: item.url, maximumPixelSize: 4_096) {
                 scrollView.displayImage(exactFull, animated: false)
+                reportLoadedImage(exactFull)
                 return
             }
 
@@ -628,6 +1055,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
 
             if let warmPreview {
                 scrollView.displayImage(warmPreview, animated: false)
+                reportLoadedImage(warmPreview)
             } else {
                 scrollView.showLoading()
             }
@@ -644,6 +1072,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
                         if let preview = try? await RemoteImageCache.shared.loadImage(from: candidate, maximumPixelSize: 1_600) {
                             guard !Task.isCancelled else { return }
                             self.scrollView?.displayImage(preview, animated: shouldAnimate)
+                            self.reportLoadedImage(preview)
                             break
                         }
                     }
@@ -655,6 +1084,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
                     guard !Task.isCancelled else { return }
                     let hadImage = self.scrollView?.imageView.image != nil
                     self.scrollView?.displayImage(fullImage, animated: shouldAnimate && hadImage)
+                    self.reportLoadedImage(fullImage)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -664,6 +1094,7 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
                        let fallbackImage = try? await RemoteImageCache.shared.loadImage(from: fallback, maximumPixelSize: 1_600) {
                         guard !Task.isCancelled else { return }
                         self.scrollView?.displayImage(fallbackImage, animated: shouldAnimate)
+                        self.reportLoadedImage(fallbackImage)
                     }
                     let hasPreview = self.scrollView?.imageView.image != nil
                     if item.url.isFileURL && hasPreview {
@@ -671,6 +1102,12 @@ private struct ZoomablePhotoScrollView: UIViewRepresentable {
                     }
                     self.scrollView?.showFailure(keepPreview: hasPreview)
                 }
+            }
+        }
+
+        private func reportLoadedImage(_ image: UIImage) {
+            DispatchQueue.main.async { [weak self] in
+                self?.onImageLoaded(image)
             }
         }
 

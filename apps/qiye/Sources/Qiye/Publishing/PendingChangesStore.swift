@@ -34,6 +34,7 @@ final class PendingChangesStore {
     @ObservationIgnored private var loadFailure: Error?
     @ObservationIgnored private var inFlightIDs: Set<UUID> = []
     @ObservationIgnored private var knownImageNames: Set<String> = []
+    @ObservationIgnored private var publishDismissTask: Task<Void, Never>?
     @ObservationIgnored private let isFixture: Bool
 
     // A directory parameter also allows Foundation checks to inject write failures.
@@ -417,6 +418,7 @@ final class PendingChangesStore {
         guard !isFixture else { throw StagingFailure.fixturePublishingDisabled }
         guard !isCommitting else { throw StagingFailure.alreadyCommitting }
         guard !changes.isEmpty else { throw StagingFailure.nothingToCommit }
+        publishDismissTask?.cancel()
         isCommitting = true
         publishProgress = GitHubRepository.PublishProgress(
             fraction: 0.04,
@@ -430,10 +432,13 @@ final class PendingChangesStore {
         let ids = Set(snapshot.map(\.id))
         let newlyJournaled = ids.subtracting(document.unresolvedIDs)
         inFlightIDs = ids
+        var didComplete = false
         defer {
             isCommitting = false
             inFlightIDs = []
-            publishProgress = nil
+            if !didComplete {
+                publishProgress = nil
+            }
         }
         do {
             let assets = try assets(for: snapshot)
@@ -475,6 +480,16 @@ final class PendingChangesStore {
             lastCommitSHA = sha
             committedRevision += 1
             collectUnusedImages()
+            didComplete = true
+            let completedCount = max(1, snapshot.count)
+            publishProgress = GitHubRepository.PublishProgress(
+                fraction: 1.0,
+                stage: "已推送到 GitHub",
+                detail: nil,
+                completedSteps: completedCount,
+                totalSteps: completedCount
+            )
+            schedulePublishProgressDismiss()
             return sha
         } catch {
             // publishUncertain is deliberately retained, including across restarts.
@@ -490,6 +505,15 @@ final class PendingChangesStore {
             }
             report(error)
             throw error
+        }
+    }
+
+    private func schedulePublishProgressDismiss() {
+        publishDismissTask?.cancel()
+        publishDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 950_000_000)
+            guard !Task.isCancelled, let self, !self.isCommitting else { return }
+            self.publishProgress = nil
         }
     }
 

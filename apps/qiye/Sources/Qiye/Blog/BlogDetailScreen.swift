@@ -383,10 +383,6 @@ struct BlogDetailScreen: View {
                     }
                     .accessibilityIdentifier("blog-detail-edit")
 
-                    ShareLink(item: active.websiteURL) {
-                        ToolbarActionIcon("分享", systemImage: "square.and.arrow.up")
-                    }
-
                     Menu {
                         Section(currentState.title) {
                             if currentState == .published {
@@ -401,6 +397,10 @@ struct BlogDetailScreen: View {
                                 } label: {
                                     Label("上架发表", systemImage: "arrow.up.doc")
                                 }
+                            }
+
+                            ShareLink(item: active.websiteURL) {
+                                Label("分享文章链接", systemImage: "square.and.arrow.up")
                             }
 
                             Link(destination: active.websiteURL) {

@@ -303,11 +303,20 @@ struct MarkdownBlocks: View {
         }
     }
 
+    private static let inlineNotesMarkupRegex = try? NSRegularExpression(
+        pattern: #"(?<!\\)\$[^$\n]+\$|\\\([^\n]*?\\\)|<u>([^<\n]+)</u>|<mark>([^<\n]+)</mark>|==([^=\n]+)=="#,
+        options: [.caseInsensitive]
+    )
+
     private func inline(_ text: String) -> AttributedString {
         let codeBg = Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065)
         let accentLink = Color.adaptiveAccent(colorScheme)
+        let highlightBg = colorScheme == .dark
+            ? Color(red: 0.72, green: 0.42, blue: 0.88).opacity(0.32)
+            : Color(red: 0.82, green: 0.50, blue: 0.96).opacity(0.28)
 
         func markdown(_ value: String) -> AttributedString {
+            guard !value.isEmpty else { return AttributedString() }
             let original = (try? AttributedString(
                 markdown: value,
                 options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace),
@@ -328,22 +337,40 @@ struct MarkdownBlocks: View {
             return parsed
         }
 
-        // Keep LaTeX commands intact rather than allowing Markdown escapes to alter them.
-        guard let regex = Self.inlineMathRegex else { return markdown(text) }
+        // Preserve LaTeX math and render Apple Notes underline (<u>) & highlight (<mark> / ==) cleanly.
+        guard let regex = Self.inlineNotesMarkupRegex else { return markdown(text) }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return markdown(text) }
         var result = AttributedString()
         var cursor = 0
         for match in matches {
-            result.append(markdown(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))))
-            var formula = AttributedString(ns.substring(with: match.range))
-            formula.font = .system(.callout, design: .monospaced)
-            formula.backgroundColor = Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
-            result.append(formula)
+            if match.range.location > cursor {
+                result.append(markdown(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))))
+            }
+            if match.range(at: 1).location != NSNotFound {
+                var underlined = markdown(ns.substring(with: match.range(at: 1)))
+                underlined[AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute.self] = .single
+                result.append(underlined)
+            } else if match.range(at: 2).location != NSNotFound {
+                var highlighted = markdown(ns.substring(with: match.range(at: 2)))
+                highlighted.backgroundColor = highlightBg
+                result.append(highlighted)
+            } else if match.range(at: 3).location != NSNotFound {
+                var highlighted = markdown(ns.substring(with: match.range(at: 3)))
+                highlighted.backgroundColor = highlightBg
+                result.append(highlighted)
+            } else {
+                var formula = AttributedString(ns.substring(with: match.range))
+                formula.font = .system(.callout, design: .monospaced)
+                formula.backgroundColor = Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
+                result.append(formula)
+            }
             cursor = NSMaxRange(match.range)
         }
-        result.append(markdown(ns.substring(from: cursor)))
+        if cursor < ns.length {
+            result.append(markdown(ns.substring(from: cursor)))
+        }
         return result
     }
 
@@ -397,10 +424,6 @@ struct MarkdownBlocks: View {
                 .strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.20), lineWidth: 0.85)
         }
     }
-
-    private static let inlineMathRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?<!\\)\$[^$\n]+\$|\\\([^\n]*?\\\)"#
-    )
 
     private func imageURL(_ path: String) -> URL? {
         Self.imageURL(path, relativeTo: baseURL)

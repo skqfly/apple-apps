@@ -216,16 +216,102 @@ private enum BlogDraftRecoveryStore {
 
 // MARK: - Apple Notes-Grade Cursor-Aware Markdown Controller & TextView
 
+enum NotesHighlightTone: String, CaseIterable, Identifiable {
+    case purple, amber, pink, mint, blue
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .purple: return "紫色"
+        case .amber: return "琥珀"
+        case .pink: return "玫粉"
+        case .mint: return "薄荷"
+        case .blue: return "天蓝"
+        }
+    }
+
+    var dotColor: Color {
+        switch self {
+        case .purple: return Color(red: 0.72, green: 0.30, blue: 0.88)
+        case .amber: return Color(red: 0.92, green: 0.68, blue: 0.14)
+        case .pink: return Color(red: 0.92, green: 0.32, blue: 0.54)
+        case .mint: return Color(red: 0.24, green: 0.74, blue: 0.56)
+        case .blue: return Color(red: 0.24, green: 0.56, blue: 0.94)
+        }
+    }
+
+    #if canImport(UIKit)
+    func backgroundColor(isDark: Bool) -> UIColor {
+        let alpha: CGFloat = isDark ? 0.34 : 0.26
+        switch self {
+        case .purple: return UIColor(red: 0.80, green: 0.44, blue: 0.95, alpha: alpha)
+        case .amber: return UIColor(red: 0.98, green: 0.78, blue: 0.22, alpha: isDark ? 0.30 : 0.32)
+        case .pink: return UIColor(red: 0.96, green: 0.44, blue: 0.64, alpha: alpha)
+        case .mint: return UIColor(red: 0.34, green: 0.82, blue: 0.64, alpha: alpha)
+        case .blue: return UIColor(red: 0.38, green: 0.66, blue: 0.98, alpha: alpha)
+        }
+    }
+
+    func foregroundColor(isDark: Bool) -> UIColor {
+        switch self {
+        case .purple: return isDark ? UIColor(red: 0.92, green: 0.72, blue: 1.0, alpha: 1) : UIColor(red: 0.54, green: 0.16, blue: 0.70, alpha: 1)
+        case .amber: return isDark ? UIColor(red: 1.0, green: 0.86, blue: 0.48, alpha: 1) : UIColor(red: 0.62, green: 0.38, blue: 0.04, alpha: 1)
+        case .pink: return isDark ? UIColor(red: 1.0, green: 0.70, blue: 0.82, alpha: 1) : UIColor(red: 0.70, green: 0.14, blue: 0.36, alpha: 1)
+        case .mint: return isDark ? UIColor(red: 0.66, green: 0.96, blue: 0.84, alpha: 1) : UIColor(red: 0.08, green: 0.48, blue: 0.34, alpha: 1)
+        case .blue: return isDark ? UIColor(red: 0.70, green: 0.86, blue: 1.0, alpha: 1) : UIColor(red: 0.12, green: 0.36, blue: 0.72, alpha: 1)
+        }
+    }
+    #endif
+}
+
+enum MarkdownInlineStyle: Hashable {
+    case bold, italic, underline, strikethrough, highlight, inlineCode
+
+    var prefix: String {
+        switch self {
+        case .bold: return "**"
+        case .italic: return "*"
+        case .underline: return "<u>"
+        case .strikethrough: return "~~"
+        case .highlight: return "<mark>"
+        case .inlineCode: return "`"
+        }
+    }
+
+    var suffix: String {
+        switch self {
+        case .bold: return "**"
+        case .italic: return "*"
+        case .underline: return "</u>"
+        case .strikethrough: return "~~"
+        case .highlight: return "</mark>"
+        case .inlineCode: return "`"
+        }
+    }
+}
+
+enum MarkdownListKind: Hashable {
+    case bullet, numbered, checklist, quote
+}
+
 #if canImport(UIKit)
 @Observable @MainActor
 final class MarkdownEditorController {
     @ObservationIgnored weak var textView: UITextView?
     @ObservationIgnored private var cachedFormatInputView: UIInputView?
 
+    private(set) var isEditing = false
     private(set) var isFormatPanelOpen = false
     private(set) var activeHeadingLevel = 0
+    private(set) var activeInlineStyles: Set<MarkdownInlineStyle> = []
+    private(set) var activeListKind: MarkdownListKind? = nil
+    private(set) var isCursorInTable = false
+    private(set) var canUndo = false
+    private(set) var canRedo = false
     private(set) var selectionLength = 0
     private(set) var cursorLocation = 0
+    var highlightTone: NotesHighlightTone = .purple
 
     static let listMarkerRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"^(\s*)(- \[[ xX]\] |[-*+] |(\d{1,6})\. |> )"#
@@ -233,6 +319,20 @@ final class MarkdownEditorController {
 
     func focusBody() {
         textView?.becomeFirstResponder()
+    }
+
+    func undo() {
+        guard let tv = textView, tv.undoManager?.canUndo == true else { return }
+        tv.undoManager?.undo()
+        Haptics.light()
+        syncSelectionState()
+    }
+
+    func redo() {
+        guard let tv = textView, tv.undoManager?.canRedo == true else { return }
+        tv.undoManager?.redo()
+        Haptics.light()
+        syncSelectionState()
     }
 
     /// Returns the caret offset while actively editing, or the first visible character
@@ -259,12 +359,17 @@ final class MarkdownEditorController {
         guard let tv = textView else { return }
         let text = tv.text ?? ""
         let ns = text as NSString
-        let sel = tv.selectedRange
-        cursorLocation = min(sel.location, ns.length)
-        selectionLength = min(sel.length, max(0, ns.length - cursorLocation))
+        let sel = clampRange(tv.selectedRange, length: ns.length)
+        cursorLocation = sel.location
+        selectionLength = sel.length
+        canUndo = tv.undoManager?.canUndo ?? false
+        canRedo = tv.undoManager?.canRedo ?? false
 
         let lineRange = ns.lineRange(for: NSRange(location: cursorLocation, length: 0))
         let currentLine = ns.substring(with: lineRange)
+        let trimmedLine = currentLine.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Heading level
         var hashes = 0
         for ch in currentLine {
             if ch == "#" && hashes < 6 { hashes += 1 } else { break }
@@ -274,6 +379,44 @@ final class MarkdownEditorController {
         } else {
             activeHeadingLevel = 0
         }
+
+        // List / quote state
+        let lineNS = currentLine as NSString
+        if let match = Self.listMarkerRegex?.firstMatch(in: currentLine, range: NSRange(location: 0, length: lineNS.length)) {
+            let marker = lineNS.substring(with: match.range(at: 2))
+            if marker.hasPrefix("- [") {
+                activeListKind = .checklist
+            } else if match.range(at: 3).location != NSNotFound {
+                activeListKind = .numbered
+            } else if marker == "> " {
+                activeListKind = .quote
+            } else {
+                activeListKind = .bullet
+            }
+        } else {
+            activeListKind = nil
+        }
+
+        // Table detection
+        isCursorInTable = Self.isTableLine(trimmedLine)
+
+        // Inline styles detection around caret/selection within current line
+        var detected: Set<MarkdownInlineStyle> = []
+        let lineStart = lineRange.location
+        let relStart = max(0, sel.location - lineStart)
+        let relEnd = min(lineNS.length, sel.location + sel.length - lineStart)
+        let relSel = NSRange(location: relStart, length: max(0, relEnd - relStart))
+        for style in [MarkdownInlineStyle.bold, .italic, .underline, .strikethrough, .highlight, .inlineCode] {
+            if enclosingInlineMatch(for: style, inLine: currentLine, relRange: relSel) != nil {
+                detected.insert(style)
+            }
+        }
+        activeInlineStyles = detected
+    }
+
+    func handleBeginEditing() {
+        isEditing = true
+        syncSelectionState()
     }
 
     func toggleFormatPanel(buildPanel: () -> UIInputView) {
@@ -313,6 +456,7 @@ final class MarkdownEditorController {
             tv.inputView = nil
         }
         isFormatPanelOpen = false
+        isEditing = false
     }
 
     func currentSelectionSnapshot() -> (range: NSRange, text: String) {
@@ -334,6 +478,110 @@ final class MarkdownEditorController {
         } else {
             insertTextAtCursor(replacement)
         }
+    }
+
+    /// Apple Notes-style live inline toggle:
+    /// - With selection: wraps or cleanly unwraps the chosen style.
+    /// - Without selection: tapping ON inserts the paired syntax with caret inside so
+    ///   typing renders styled immediately; tapping OFF steps out past the closing delimiter
+    ///   (or cleans up an empty delimiter pair) so typing seamlessly switches styles.
+    func toggleInlineStyle(_ style: MarkdownInlineStyle) {
+        guard let tv = textView else { return }
+        if !tv.isFirstResponder {
+            tv.becomeFirstResponder()
+        }
+        let ns = (tv.text ?? "") as NSString
+        let range = clampRange(tv.selectedRange, length: ns.length)
+        let prefix = style.prefix
+        let suffix = style.suffix
+        let pLen = prefix.utf16.count
+        let sLen = suffix.utf16.count
+
+        if range.length > 0 {
+            let selected = ns.substring(with: range)
+            if selected.hasPrefix(prefix), selected.hasSuffix(suffix), selected.utf16.count >= pLen + sLen {
+                let inner = (selected as NSString).substring(with: NSRange(location: pLen, length: selected.utf16.count - pLen - sLen))
+                replaceRaw(in: tv, range: range, with: inner, selection: NSRange(location: range.location, length: inner.utf16.count))
+                return
+            }
+            if range.location >= pLen, NSMaxRange(range) + sLen <= ns.length {
+                let before = ns.substring(with: NSRange(location: range.location - pLen, length: pLen))
+                let after = ns.substring(with: NSRange(location: NSMaxRange(range), length: sLen))
+                if before == prefix && after == suffix {
+                    let expanded = NSRange(location: range.location - pLen, length: range.length + pLen + sLen)
+                    replaceRaw(in: tv, range: expanded, with: selected, selection: NSRange(location: expanded.location, length: selected.utf16.count))
+                    return
+                }
+            }
+            let wrapped = prefix + selected + suffix
+            replaceRaw(in: tv, range: range, with: wrapped, selection: NSRange(location: range.location + pLen, length: selected.utf16.count))
+            return
+        }
+
+        // Caret-only Apple Notes toggle flow
+        let lineRange = ns.lineRange(for: range)
+        let currentLine = ns.substring(with: lineRange)
+        let relOffset = range.location - lineRange.location
+
+        if let match = enclosingInlineMatch(for: style, inLine: currentLine, relRange: NSRange(location: relOffset, length: 0)) {
+            let fullGlobal = NSRange(location: lineRange.location + match.fullRange.location, length: match.fullRange.length)
+            if match.innerRange.length == 0 {
+                // Empty marker pair (e.g., `**|**`): remove cleanly
+                replaceRaw(in: tv, range: fullGlobal, with: "", selection: NSRange(location: fullGlobal.location, length: 0))
+            } else {
+                // Step cursor past closing delimiter so subsequent typing is unstyled
+                let exitLocation = NSMaxRange(fullGlobal)
+                tv.selectedRange = NSRange(location: exitLocation, length: 0)
+                Haptics.selection()
+                syncSelectionState()
+            }
+            return
+        }
+
+        // Insert empty pair and place caret directly inside for live styled typing
+        let pair = prefix + suffix
+        replaceRaw(in: tv, range: range, with: pair, selection: NSRange(location: range.location + pLen, length: 0))
+    }
+
+    private struct InlineSpanMatch {
+        let fullRange: NSRange
+        let innerRange: NSRange
+    }
+
+    private func enclosingInlineMatch(for style: MarkdownInlineStyle, inLine line: String, relRange: NSRange) -> InlineSpanMatch? {
+        let pattern: String
+        switch style {
+        case .bold:
+            pattern = #"\*\*([^*\n]*)\*\*"#
+        case .italic:
+            pattern = #"(?<!\*)\*(?!\*)([^*\n]*)(?<!\*)\*(?!\*)"#
+        case .underline:
+            pattern = #"<u>([^<\n]*)</u>"#
+        case .strikethrough:
+            pattern = #"~~([^~\n]*)~~"#
+        case .highlight:
+            pattern = #"(?:<mark>([^<\n]*)</mark>|==([^=\n]*)==)"#
+        case .inlineCode:
+            pattern = #"(?<!`)`(?!`)([^`\n]*)(?<!`)`(?!`)"#
+        }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let lineNS = line as NSString
+        let matches = regex.matches(in: line, range: NSRange(location: 0, length: lineNS.length))
+        for m in matches {
+            let inner: NSRange
+            if style == .highlight {
+                inner = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
+            } else {
+                inner = m.range(at: 1)
+            }
+            guard inner.location != NSNotFound else { continue }
+            let startOK = relRange.location >= inner.location && relRange.location <= NSMaxRange(inner)
+            let endOK = NSMaxRange(relRange) >= inner.location && NSMaxRange(relRange) <= NSMaxRange(inner)
+            if startOK && endOK {
+                return InlineSpanMatch(fullRange: m.range, innerRange: inner)
+            }
+        }
+        return nil
     }
 
     func wrapSelection(prefix: String, suffix: String, placeholder: String) {
@@ -462,6 +710,14 @@ final class MarkdownEditorController {
         insertBlock(snippet, cursorOffsetFromStart: offset)
     }
 
+    // MARK: - Apple Notes-Style Quick Table & Context Table Actions
+
+    func insertQuickTable() {
+        let snippet = "| 标题 1 | 标题 2 |\n| --- | --- |\n|  |  |\n|  |  |"
+        let firstCellOffset = "| ".utf16.count
+        insertBlock(snippet, cursorOffsetFromStart: firstCellOffset)
+    }
+
     func insertTable(rows: Int, columns: Int) {
         let safeRows = min(max(rows, 1), 30)
         let safeCols = min(max(columns, 1), 12)
@@ -475,6 +731,163 @@ final class MarkdownEditorController {
             lines.append(row)
         }
         insertBlock(lines.joined(separator: "\n"))
+    }
+
+    private struct TableContext {
+        let fullRange: NSRange
+        let lines: [String]
+        let currentRowIndex: Int
+        let columnCount: Int
+    }
+
+    private static func isTableLine(_ trimmed: String) -> Bool {
+        trimmed.hasPrefix("|") && trimmed.contains("|") && trimmed.count >= 3
+    }
+
+    private static func parseTableCells(_ line: String) -> [String] {
+        var trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") { trimmed.removeLast() }
+        return trimmed.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isSeparatorRow(_ line: String) -> Bool {
+        let cells = parseTableCells(line)
+        guard !cells.isEmpty else { return false }
+        return cells.allSatisfy { cell in
+            let core = cell.trimmingCharacters(in: CharacterSet(charactersIn: "-: "))
+            return core.isEmpty && cell.contains("-")
+        }
+    }
+
+    private func currentTableContext() -> TableContext? {
+        guard let tv = textView else { return nil }
+        let text = tv.text ?? ""
+        let ns = text as NSString
+        guard ns.length > 0 else { return nil }
+        let caret = clampRange(tv.selectedRange, length: ns.length).location
+
+        var lineRanges: [NSRange] = []
+        var lineTexts: [String] = []
+        var pos = 0
+        while pos < ns.length {
+            let r = ns.lineRange(for: NSRange(location: pos, length: 0))
+            lineRanges.append(r)
+            let raw = ns.substring(with: r)
+            lineTexts.append(raw.hasSuffix("\n") ? String(raw.dropLast()) : raw)
+            pos = NSMaxRange(r)
+        }
+        guard !lineRanges.isEmpty else { return nil }
+
+        let currentIdx = lineRanges.firstIndex { caret >= $0.location && caret < NSMaxRange($0) }
+            ?? (lineRanges.count - 1)
+        guard Self.isTableLine(lineTexts[currentIdx].trimmingCharacters(in: .whitespaces)) else { return nil }
+
+        var startIdx = currentIdx
+        while startIdx > 0 && Self.isTableLine(lineTexts[startIdx - 1].trimmingCharacters(in: .whitespaces)) {
+            startIdx -= 1
+        }
+        var endIdx = currentIdx
+        while endIdx + 1 < lineTexts.count && Self.isTableLine(lineTexts[endIdx + 1].trimmingCharacters(in: .whitespaces)) {
+            endIdx += 1
+        }
+
+        let slice = Array(lineTexts[startIdx...endIdx])
+        let startLoc = lineRanges[startIdx].location
+        let endLoc = NSMaxRange(lineRanges[endIdx])
+        let colCount = max(1, slice.map { Self.parseTableCells($0).count }.max() ?? 2)
+        return TableContext(
+            fullRange: NSRange(location: startLoc, length: endLoc - startLoc),
+            lines: slice,
+            currentRowIndex: currentIdx - startIdx,
+            columnCount: colCount
+        )
+    }
+
+    func addTableRow() {
+        guard let tv = textView, let ctx = currentTableContext() else { return }
+        var lines = ctx.lines
+        let emptyRow = "| " + Array(repeating: " ", count: ctx.columnCount).joined(separator: " | ") + " |"
+        let insertAt = min(lines.count, max(ctx.currentRowIndex + 1, lines.count >= 2 && Self.isSeparatorRow(lines[1]) ? 2 : 1))
+        lines.insert(emptyRow, at: insertAt)
+        let hadTrailingNewline = ((tv.text ?? "") as NSString).substring(with: ctx.fullRange).hasSuffix("\n")
+        let replacement = lines.joined(separator: "\n") + (hadTrailingNewline ? "\n" : "")
+        let prefixBeforeNew = lines.prefix(insertAt).joined(separator: "\n")
+        let caretOffset = (prefixBeforeNew.isEmpty ? 0 : prefixBeforeNew.utf16.count + 1) + 2
+        replaceRaw(in: tv, range: ctx.fullRange, with: replacement, selection: NSRange(location: ctx.fullRange.location + caretOffset, length: 0))
+    }
+
+    func deleteCurrentTableRow() {
+        guard let tv = textView, let ctx = currentTableContext() else { return }
+        var lines = ctx.lines
+        if lines.count <= 2 {
+            deleteCurrentTable()
+            return
+        }
+        // Protect header separator row; delete nearest data row instead
+        let targetRow: Int
+        if Self.isSeparatorRow(lines[ctx.currentRowIndex]) {
+            targetRow = min(ctx.currentRowIndex + 1, lines.count - 1)
+        } else {
+            targetRow = ctx.currentRowIndex
+        }
+        lines.remove(at: targetRow)
+        let hadTrailingNewline = ((tv.text ?? "") as NSString).substring(with: ctx.fullRange).hasSuffix("\n")
+        let replacement = lines.joined(separator: "\n") + (hadTrailingNewline ? "\n" : "")
+        replaceRaw(in: tv, range: ctx.fullRange, with: replacement, selection: NSRange(location: ctx.fullRange.location, length: 0))
+    }
+
+    func addTableColumn() {
+        guard let tv = textView, let ctx = currentTableContext() else { return }
+        let updated: [String] = ctx.lines.enumerated().map { idx, line in
+            var cells = Self.parseTableCells(line)
+            while cells.count < ctx.columnCount { cells.append("") }
+            if Self.isSeparatorRow(line) {
+                cells.append("---")
+            } else if idx == 0 {
+                cells.append("列 \(cells.count + 1)")
+            } else {
+                cells.append(" ")
+            }
+            return "| " + cells.joined(separator: " | ") + " |"
+        }
+        let hadTrailingNewline = ((tv.text ?? "") as NSString).substring(with: ctx.fullRange).hasSuffix("\n")
+        let replacement = updated.joined(separator: "\n") + (hadTrailingNewline ? "\n" : "")
+        replaceRaw(in: tv, range: ctx.fullRange, with: replacement, selection: NSRange(location: ctx.fullRange.location, length: 0))
+    }
+
+    func deleteLastTableColumn() {
+        guard let tv = textView, let ctx = currentTableContext(), ctx.columnCount > 1 else { return }
+        let targetCols = ctx.columnCount - 1
+        let updated: [String] = ctx.lines.map { line in
+            let cells = Array(Self.parseTableCells(line).prefix(targetCols))
+            return "| " + cells.joined(separator: " | ") + " |"
+        }
+        let hadTrailingNewline = ((tv.text ?? "") as NSString).substring(with: ctx.fullRange).hasSuffix("\n")
+        let replacement = updated.joined(separator: "\n") + (hadTrailingNewline ? "\n" : "")
+        replaceRaw(in: tv, range: ctx.fullRange, with: replacement, selection: NSRange(location: ctx.fullRange.location, length: 0))
+    }
+
+    func copyCurrentTable() {
+        guard let ctx = currentTableContext() else { return }
+        UIPasteboard.general.string = ctx.lines.joined(separator: "\n")
+        Haptics.success()
+    }
+
+    func convertCurrentTableToText() {
+        guard let tv = textView, let ctx = currentTableContext() else { return }
+        let plainLines = ctx.lines
+            .filter { !Self.isSeparatorRow($0) }
+            .map { Self.parseTableCells($0).filter { !$0.isEmpty }.joined(separator: "  ") }
+            .filter { !$0.isEmpty }
+        let hadTrailingNewline = ((tv.text ?? "") as NSString).substring(with: ctx.fullRange).hasSuffix("\n")
+        let replacement = plainLines.joined(separator: "\n") + (hadTrailingNewline ? "\n" : "")
+        replaceRaw(in: tv, range: ctx.fullRange, with: replacement, selection: NSRange(location: ctx.fullRange.location + replacement.utf16.count, length: 0))
+    }
+
+    func deleteCurrentTable() {
+        guard let tv = textView, let ctx = currentTableContext() else { return }
+        replaceRaw(in: tv, range: ctx.fullRange, with: "", selection: NSRange(location: ctx.fullRange.location, length: 0))
     }
 
     func insertDetails() {
@@ -556,6 +969,7 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
     @Binding var text: String
     let controller: MarkdownEditorController
     let colorScheme: ColorScheme
+    let highlightTone: NotesHighlightTone
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -571,11 +985,11 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
         tv.autocapitalizationType = .sentences
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
-        tv.textContainerInset = UIEdgeInsets(top: 14, left: 16, bottom: 20, right: 16)
+        tv.textContainerInset = UIEdgeInsets(top: 10, left: 16, bottom: 24, right: 16)
         tv.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 140, right: 0)
-        tv.font = UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+        tv.font = UIFont.systemFont(ofSize: 17, weight: .regular)
         controller.textView = tv
-        context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme)
+        context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme, tone: highlightTone)
         return tv
     }
 
@@ -597,26 +1011,35 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
         if tv.text != text {
             let savedSelection = tv.selectedRange
             tv.text = text
-            context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme)
+            context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme, tone: highlightTone)
             let clamped = min(savedSelection.location, (text as NSString).length)
             tv.selectedRange = NSRange(location: clamped, length: 0)
             controller.syncSelectionState()
-        } else if context.coordinator.lastScheme != colorScheme {
-            context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme)
+        } else if context.coordinator.lastScheme != colorScheme || context.coordinator.lastTone != highlightTone {
+            context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme, tone: highlightTone)
         }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: HighlightedMarkdownEditor
         var lastScheme: ColorScheme?
+        var lastTone: NotesHighlightTone?
         private var isUpdatingAttributes = false
         private var highlightWorkItem: DispatchWorkItem?
 
-        private static let headingRegex = try? NSRegularExpression(pattern: #"^#{1,6}\s+.*$"#, options: [.anchorsMatchLines])
-        private static let headingMarkerRegex = try? NSRegularExpression(pattern: #"^(#{1,6})\s+"#, options: [.anchorsMatchLines])
+        private static let h1Regex = try? NSRegularExpression(pattern: #"^(#)\s+(.+)$"#, options: [.anchorsMatchLines])
+        private static let h2Regex = try? NSRegularExpression(pattern: #"^(##)\s+(.+)$"#, options: [.anchorsMatchLines])
+        private static let h3Regex = try? NSRegularExpression(pattern: #"^(#{3,6})\s+(.+)$"#, options: [.anchorsMatchLines])
         private static let quoteRegex = try? NSRegularExpression(pattern: #"^>\s+.*$"#, options: [.anchorsMatchLines])
         private static let calloutRegex = try? NSRegularExpression(pattern: #"^>\s+\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\].*$"#, options: [.anchorsMatchLines, .caseInsensitive])
-        private static let boldRegex = try? NSRegularExpression(pattern: #"\*\*[^*\n]+\*\*"#)
+        private static let checklistRegex = try? NSRegularExpression(pattern: #"^\s*(- \[[ xX]\])\s+"#, options: [.anchorsMatchLines])
+        private static let tableLineRegex = try? NSRegularExpression(pattern: #"^\|.*\|$"#, options: [.anchorsMatchLines])
+        private static let boldRegex = try? NSRegularExpression(pattern: #"(\*\*)([^*\n]+)(\*\*)"#)
+        private static let italicRegex = try? NSRegularExpression(pattern: #"(?<!\*)(\*)(?!\*)([^*\n]+)(?<!\*)(\*)(?!\*)"#)
+        private static let underlineRegex = try? NSRegularExpression(pattern: #"(<u>)([^<\n]+)(</u>)"#, options: [.caseInsensitive])
+        private static let strikeRegex = try? NSRegularExpression(pattern: #"(~~)([^~\n]+)(~~)"#)
+        private static let markRegex = try? NSRegularExpression(pattern: #"(<mark>)([^<\n]+)(</mark>)"#, options: [.caseInsensitive])
+        private static let eqHighlightRegex = try? NSRegularExpression(pattern: #"(==)([^=\n]+)(==)"#)
         private static let inlineCodeRegex = try? NSRegularExpression(pattern: #"`[^`\n]+`"#)
         private static let fencedCodeRegex = try? NSRegularExpression(pattern: #"```[\s\S]*?```"#)
         private static let mathRegex = try? NSRegularExpression(pattern: #"(?<!\\)\$[^$\n]+\$|\$\$[\s\S]*?\$\$"#)
@@ -624,6 +1047,10 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
 
         init(parent: HighlightedMarkdownEditor) {
             self.parent = parent
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.controller.handleBeginEditing()
         }
 
         // Apple Notes-like smart Return: continue list/checklist/quote items, exit on empty item.
@@ -680,16 +1107,17 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             parent.controller.syncSelectionState()
             guard textView.markedTextRange == nil else { return }
             highlightWorkItem?.cancel()
-            if currentText.utf16.count <= 1_500 {
-                applyHighlighting(to: textView, text: currentText, scheme: parent.colorScheme)
+            if currentText.utf16.count <= 2_000 {
+                applyHighlighting(to: textView, text: currentText, scheme: parent.colorScheme, tone: parent.highlightTone)
             } else {
                 let scheme = parent.colorScheme
+                let tone = parent.highlightTone
                 let item = DispatchWorkItem { [weak self, weak textView] in
                     guard let self, let textView, textView.markedTextRange == nil else { return }
-                    self.applyHighlighting(to: textView, text: textView.text ?? "", scheme: scheme)
+                    self.applyHighlighting(to: textView, text: textView.text ?? "", scheme: scheme, tone: tone)
                 }
                 highlightWorkItem = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.09, execute: item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
             }
         }
 
@@ -703,29 +1131,39 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             parent.controller.handleEndEditing()
         }
 
-        func applyHighlighting(to textView: UITextView, text: String, scheme: ColorScheme) {
+        func applyHighlighting(to textView: UITextView, text: String, scheme: ColorScheme, tone: NotesHighlightTone) {
             guard textView.markedTextRange == nil else { return }
             let ns = text as NSString
             guard ns.length <= 80_000 else { return }
             isUpdatingAttributes = true
             defer { isUpdatingAttributes = false }
             lastScheme = scheme
+            lastTone = tone
 
-            let baseFont = UIFont.monospacedSystemFont(ofSize: 15, weight: .regular)
-            let boldFont = UIFont.monospacedSystemFont(ofSize: 15.5, weight: .bold)
-            let headingFont = UIFont.monospacedSystemFont(ofSize: 16, weight: .bold)
+            let baseFont = UIFont.systemFont(ofSize: 17, weight: .regular)
+            let boldFont = UIFont.systemFont(ofSize: 17, weight: .bold)
+            let italicFont = UIFont.italicSystemFont(ofSize: 17)
+            let h1Font = UIFont.systemFont(ofSize: 25, weight: .bold)
+            let h2Font = UIFont.systemFont(ofSize: 21, weight: .bold)
+            let h3Font = UIFont.systemFont(ofSize: 18.5, weight: .semibold)
+            let codeFont = UIFont.monospacedSystemFont(ofSize: 14.5, weight: .regular)
+            let markerFont = UIFont.systemFont(ofSize: 13, weight: .regular)
+
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 5.5
+            paragraph.lineSpacing = 6
 
             let isDark = scheme == .dark
-            let plainColor = isDark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.13, alpha: 1)
-            let headingColor = isDark ? UIColor(white: 0.99, alpha: 1) : UIColor(white: 0.05, alpha: 1)
-            let markerColor = isDark ? UIColor(white: 0.45, alpha: 1) : UIColor(white: 0.56, alpha: 1)
-            let codeColor = isDark ? UIColor(red: 0.85, green: 0.65, blue: 0.52, alpha: 1) : UIColor(red: 0.54, green: 0.28, blue: 0.14, alpha: 1)
-            let quoteColor = isDark ? UIColor(white: 0.58, alpha: 1) : UIColor(white: 0.44, alpha: 1)
-            let calloutColor = isDark ? UIColor(red: 0.88, green: 0.70, blue: 0.36, alpha: 1) : UIColor(red: 0.64, green: 0.40, blue: 0.08, alpha: 1)
-            let linkColor = isDark ? UIColor(red: 0.56, green: 0.74, blue: 0.95, alpha: 1) : UIColor(red: 0.18, green: 0.38, blue: 0.64, alpha: 1)
-            let mathColor = isDark ? UIColor(red: 0.74, green: 0.66, blue: 0.92, alpha: 1) : UIColor(red: 0.40, green: 0.28, blue: 0.60, alpha: 1)
+            let plainColor = isDark ? UIColor(white: 0.94, alpha: 1) : UIColor(white: 0.10, alpha: 1)
+            let headingColor = isDark ? UIColor(white: 1.0, alpha: 1) : UIColor(white: 0.04, alpha: 1)
+            let syntaxMuted = isDark ? UIColor(white: 0.42, alpha: 0.72) : UIColor(white: 0.62, alpha: 0.72)
+            let codeColor = isDark ? UIColor(red: 0.88, green: 0.68, blue: 0.54, alpha: 1) : UIColor(red: 0.54, green: 0.28, blue: 0.14, alpha: 1)
+            let codeBg = isDark ? UIColor(white: 1.0, alpha: 0.08) : UIColor(white: 0.0, alpha: 0.05)
+            let quoteColor = isDark ? UIColor(white: 0.60, alpha: 1) : UIColor(white: 0.42, alpha: 1)
+            let calloutColor = isDark ? UIColor(red: 0.90, green: 0.72, blue: 0.36, alpha: 1) : UIColor(red: 0.64, green: 0.40, blue: 0.08, alpha: 1)
+            let linkColor = isDark ? UIColor(red: 0.56, green: 0.76, blue: 0.98, alpha: 1) : UIColor(red: 0.14, green: 0.40, blue: 0.72, alpha: 1)
+            let mathColor = isDark ? UIColor(red: 0.76, green: 0.68, blue: 0.96, alpha: 1) : UIColor(red: 0.40, green: 0.26, blue: 0.64, alpha: 1)
+            let checklistColor = isDark ? UIColor(red: 0.96, green: 0.76, blue: 0.24, alpha: 1) : UIColor(red: 0.84, green: 0.56, blue: 0.06, alpha: 1)
+            let tableBg = isDark ? UIColor(white: 1.0, alpha: 0.04) : UIColor(white: 0.0, alpha: 0.025)
 
             let storage = textView.textStorage
             let full = NSRange(location: 0, length: storage.length)
@@ -741,25 +1179,89 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             storage.beginEditing()
             storage.setAttributes(baseAttrs, range: full)
 
-            func style(_ regex: NSRegularExpression?, color: UIColor, font: UIFont? = nil, group: Int = 0) {
+            func apply(_ regex: NSRegularExpression?, _ block: (NSTextCheckingResult) -> Void) {
                 guard let regex else { return }
                 for m in regex.matches(in: text, range: full) {
-                    let target = m.range(at: group)
-                    guard target.location != NSNotFound, NSMaxRange(target) <= full.length else { continue }
-                    storage.addAttribute(.foregroundColor, value: color, range: target)
-                    if let font { storage.addAttribute(.font, value: font, range: target) }
+                    guard NSMaxRange(m.range) <= full.length else { continue }
+                    block(m)
                 }
             }
 
-            style(Self.headingRegex, color: headingColor, font: headingFont)
-            style(Self.headingMarkerRegex, color: markerColor, group: 1)
-            style(Self.quoteRegex, color: quoteColor)
-            style(Self.calloutRegex, color: calloutColor, font: boldFont)
-            style(Self.boldRegex, color: headingColor, font: boldFont)
-            style(Self.inlineCodeRegex, color: codeColor, font: baseFont)
-            style(Self.fencedCodeRegex, color: codeColor, font: baseFont)
-            style(Self.mathRegex, color: mathColor)
-            style(Self.linkRegex, color: linkColor)
+            // Stepped Apple Notes-style headings with quiet `#` syntax markers
+            apply(Self.h1Regex) { m in
+                storage.addAttributes([.font: h1Font, .foregroundColor: headingColor], range: m.range)
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+            }
+            apply(Self.h2Regex) { m in
+                storage.addAttributes([.font: h2Font, .foregroundColor: headingColor], range: m.range)
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+            }
+            apply(Self.h3Regex) { m in
+                storage.addAttributes([.font: h3Font, .foregroundColor: headingColor], range: m.range)
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+            }
+
+            // Quotes, callouts, checklists, tables
+            apply(Self.quoteRegex) { m in
+                storage.addAttribute(.foregroundColor, value: quoteColor, range: m.range)
+            }
+            apply(Self.calloutRegex) { m in
+                storage.addAttributes([.foregroundColor: calloutColor, .font: boldFont], range: m.range)
+            }
+            apply(Self.checklistRegex) { m in
+                storage.addAttributes([.foregroundColor: checklistColor, .font: codeFont], range: m.range(at: 1))
+            }
+            apply(Self.tableLineRegex) { m in
+                storage.addAttributes([.font: codeFont, .backgroundColor: tableBg], range: m.range)
+            }
+
+            // Apple Notes live inline styles: Bold, Italic, Underline, Strikethrough, Highlight
+            apply(Self.boldRegex) { m in
+                storage.addAttributes([.font: boldFont, .foregroundColor: headingColor], range: m.range(at: 2))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 3))
+            }
+            apply(Self.italicRegex) { m in
+                storage.addAttribute(.font, value: italicFont, range: m.range(at: 2))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 3))
+            }
+            apply(Self.underlineRegex) { m in
+                storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: m.range(at: 2))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 3))
+            }
+            apply(Self.strikeRegex) { m in
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: m.range(at: 2))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 3))
+            }
+            let hiBg = tone.backgroundColor(isDark: isDark)
+            let hiFg = tone.foregroundColor(isDark: isDark)
+            apply(Self.markRegex) { m in
+                storage.addAttributes([.backgroundColor: hiBg, .foregroundColor: hiFg], range: m.range(at: 2))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 3))
+            }
+            apply(Self.eqHighlightRegex) { m in
+                storage.addAttributes([.backgroundColor: hiBg, .foregroundColor: hiFg], range: m.range(at: 2))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 1))
+                storage.addAttributes([.font: markerFont, .foregroundColor: syntaxMuted], range: m.range(at: 3))
+            }
+
+            // Code, Math, Links
+            apply(Self.inlineCodeRegex) { m in
+                storage.addAttributes([.font: codeFont, .foregroundColor: codeColor, .backgroundColor: codeBg], range: m.range)
+            }
+            apply(Self.fencedCodeRegex) { m in
+                storage.addAttributes([.font: codeFont, .foregroundColor: codeColor, .backgroundColor: codeBg], range: m.range)
+            }
+            apply(Self.mathRegex) { m in
+                storage.addAttribute(.foregroundColor, value: mathColor, range: m.range)
+            }
+            apply(Self.linkRegex) { m in
+                storage.addAttribute(.foregroundColor, value: linkColor, range: m.range)
+            }
 
             storage.endEditing()
         }
@@ -775,93 +1277,200 @@ private struct MarkdownFormatPanel: View {
     @Environment(\.colorScheme) private var colorScheme
     private let codeLanguages = ["bash", "python", "swift", "latex", "nginx", "yaml", "json", "matlab", "sql", "typescript"]
 
+    private var surfaceFill: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065)
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("格式")
-                    .font(.headline.weight(.bold))
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
+        VStack(spacing: 11) {
+            panelHeader
+            headingRow
+            inlineStyleRow
+            listAndIndentRow
+            markdownBlockRow
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var panelHeader: some View {
+        HStack {
+            Text("格式")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.primary)
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.76))
+                    .frame(width: 34, height: 34)
+                    .background(surfaceFill, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭格式面板")
+        }
+    }
+
+    // Row 1: Apple Notes style heading pills (标题 / 小标题 / 副标题 / 正文)
+    private var headingRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                headingPill("标题", prefix: "# ", level: 1, fontSize: 19, weight: .bold)
+                headingPill("小标题", prefix: "## ", level: 2, fontSize: 16.5, weight: .bold)
+                headingPill("副标题", prefix: "### ", level: 3, fontSize: 15.5, weight: .semibold)
+                headingPill("正文", prefix: "", level: 0, fontSize: 15, weight: .regular)
+            }
+            .padding(.horizontal, 1)
+        }
+    }
+
+    // Row 2: Unified [ B | I | U | S ] capsule + [ Highlighter | Color Dot ]
+    private var inlineStyleRow: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                segmentedStyleKey("bold", label: "粗体", active: controller.activeInlineStyles.contains(.bold)) {
+                    controller.toggleInlineStyle(.bold)
+                }
+                segmentedStyleKey("italic", label: "斜体", active: controller.activeInlineStyles.contains(.italic)) {
+                    controller.toggleInlineStyle(.italic)
+                }
+                segmentedStyleKey("underline", label: "下划线", active: controller.activeInlineStyles.contains(.underline)) {
+                    controller.toggleInlineStyle(.underline)
+                }
+                segmentedStyleKey("strikethrough", label: "删除线", active: controller.activeInlineStyles.contains(.strikethrough)) {
+                    controller.toggleInlineStyle(.strikethrough)
+                }
+            }
+            .padding(3)
+            .background(surfaceFill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            HStack(spacing: 4) {
+                Button {
+                    controller.toggleInlineStyle(.highlight)
+                } label: {
+                    let isActive = controller.activeInlineStyles.contains(.highlight)
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isActive ? Color.adaptiveOnAccent(colorScheme) : .primary)
+                        .frame(width: 42, height: 38)
+                        .background(
+                            isActive ? Color.adaptiveAccent(colorScheme) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("关闭格式面板")
-            }
+                .accessibilityLabel("高亮标记")
 
-            // Row 1: Paragraph & Heading styles (live highlight matching current line)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    headingButton("二级标题", prefix: "## ", level: 2, fontSize: 17)
-                    headingButton("三级标题", prefix: "### ", level: 3, fontSize: 15.5)
-                    headingButton("四级标题", prefix: "#### ", level: 4, fontSize: 14.5)
-                    headingButton("正文", prefix: "", level: 0, fontSize: 14.5)
-
-                    Menu {
-                        Section("代码语言") {
-                            ForEach(codeLanguages, id: \.self) { lang in
-                                Button {
-                                    controller.insertCodeBlock(language: lang)
-                                } label: {
-                                    Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
+                Menu {
+                    Section("高亮颜色") {
+                        ForEach(NotesHighlightTone.allCases) { tone in
+                            Button {
+                                controller.highlightTone = tone
+                                Haptics.selection()
+                            } label: {
+                                if controller.highlightTone == tone {
+                                    Label(tone.title, systemImage: "checkmark")
+                                } else {
+                                    Text(tone.title)
                                 }
                             }
                         }
-                        Section {
+                    }
+                } label: {
+                    Circle()
+                        .fill(controller.highlightTone.dotColor)
+                        .frame(width: 20, height: 20)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.75)
+                        }
+                        .frame(width: 34, height: 38)
+                }
+                .accessibilityLabel("选择高亮颜色")
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(surfaceFill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+    }
+
+    // Row 3: Apple Notes 3 segmented groups — Lists + Indentation + Quote
+    private var listAndIndentRow: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                segmentedStyleKey("list.bullet", label: "无序列表", active: controller.activeListKind == .bullet) {
+                    controller.toggleListMarker("- ")
+                }
+                segmentedStyleKey("checklist", label: "核对清单", active: controller.activeListKind == .checklist) {
+                    controller.toggleListMarker("- [ ] ")
+                }
+                segmentedStyleKey("list.number", label: "有序列表", active: controller.activeListKind == .numbered) {
+                    controller.toggleListMarker("1. ")
+                }
+            }
+            .padding(3)
+            .background(surfaceFill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            HStack(spacing: 2) {
+                segmentedStyleKey("decrease.indent", label: "减少缩进", active: false) {
+                    controller.shiftIndent(increase: false)
+                }
+                segmentedStyleKey("increase.indent", label: "增加缩进", active: false) {
+                    controller.shiftIndent(increase: true)
+                }
+            }
+            .padding(3)
+            .background(surfaceFill, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            Button {
+                controller.toggleListMarker("> ")
+            } label: {
+                let isActive = controller.activeListKind == .quote
+                Image(systemName: "text.quote")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.adaptiveOnAccent(colorScheme) : .primary)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        isActive ? Color.adaptiveAccent(colorScheme) : surfaceFill,
+                        in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("引用块")
+        }
+    }
+
+    // Row 4: Compact Markdown power blocks (Code / Callout / Formula / Details / Divider)
+    private var markdownBlockRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                compactBlockChip("行内代码", symbol: "chevron.left.forwardslash.chevron.right", active: controller.activeInlineStyles.contains(.inlineCode)) {
+                    controller.toggleInlineStyle(.inlineCode)
+                }
+
+                Menu {
+                    Section("代码语言") {
+                        ForEach(codeLanguages, id: \.self) { lang in
                             Button {
-                                controller.insertCodeBlock(language: "")
+                                controller.insertCodeBlock(language: lang)
                             } label: {
-                                Label("自动识别语言", systemImage: "sparkles")
+                                Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
                             }
                         }
-                    } label: {
-                        Text("代码块")
-                            .font(.system(size: 14, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 13)
-                            .frame(height: 40)
-                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
+                    Section {
+                        Button {
+                            controller.insertCodeBlock(language: "")
+                        } label: {
+                            Label("自动识别语言", systemImage: "sparkles")
+                        }
+                    }
+                } label: {
+                    compactChipLabel("代码块", symbol: "curlybraces")
                 }
-            }
-            .motionStaggeredEntrance(index: 0, kind: .tabSheet)
 
-            // Row 2: Inline styles
-            HStack(spacing: 8) {
-                iconKey("bold", label: "粗体") {
-                    controller.wrapSelection(prefix: "**", suffix: "**", placeholder: "粗体文字")
-                }
-                iconKey("italic", label: "斜体") {
-                    controller.wrapSelection(prefix: "*", suffix: "*", placeholder: "斜体文字")
-                }
-                iconKey("strikethrough", label: "删除线") {
-                    controller.wrapSelection(prefix: "~~", suffix: "~~", placeholder: "删除线")
-                }
-                iconKey("chevron.left.forwardslash.chevron.right", label: "行内代码") {
-                    controller.wrapSelection(prefix: "`", suffix: "`", placeholder: "code")
-                }
-                iconKey("link", label: "链接") {
-                    controller.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
-                }
-            }
-            .motionStaggeredEntrance(index: 1, kind: .tabSheet)
-
-            // Row 3: Lists & Indentation
-            HStack(spacing: 8) {
-                iconKey("list.bullet", label: "无序列表") { controller.toggleListMarker("- ") }
-                iconKey("list.number", label: "有序列表") { controller.toggleListMarker("1. ") }
-                iconKey("checklist", label: "待办清单") { controller.toggleListMarker("- [ ] ") }
-                iconKey("text.quote", label: "引用") { controller.toggleListMarker("> ") }
-                iconKey("decrease.indent", label: "减少缩进") { controller.shiftIndent(increase: false) }
-                iconKey("increase.indent", label: "增加缩进") { controller.shiftIndent(increase: true) }
-            }
-            .motionStaggeredEntrance(index: 2, kind: .tabSheet)
-
-            // Row 4: Rich Markdown blocks (Callout, Formula, Collapsible Details, Divider)
-            HStack(spacing: 8) {
                 Menu {
                     Section("提示卡片") {
                         ForEach([MarkdownBlock.CalloutKind.note, .tip, .important, .warning, .caution], id: \.rawValue) { kind in
@@ -873,7 +1482,7 @@ private struct MarkdownFormatPanel: View {
                         }
                     }
                 } label: {
-                    blockKeyLabel("提示卡片", symbol: "exclamationmark.bubble")
+                    compactChipLabel("提示卡", symbol: "exclamationmark.bubble")
                 }
 
                 Menu {
@@ -890,74 +1499,77 @@ private struct MarkdownFormatPanel: View {
                         }
                     }
                 } label: {
-                    blockKeyLabel("公式", symbol: "function")
+                    compactChipLabel("公式", symbol: "function")
                 }
 
-                Button {
+                compactBlockChip("折叠块", symbol: "chevron.down.square", active: false) {
                     controller.insertDetails()
-                } label: {
-                    blockKeyLabel("折叠块", symbol: "chevron.down.square")
                 }
-                .buttonStyle(.plain)
 
-                Button {
+                compactBlockChip("分割线", symbol: "minus", active: false) {
                     controller.insertBlock("---")
-                } label: {
-                    blockKeyLabel("分割线", symbol: "minus")
                 }
-                .buttonStyle(.plain)
             }
-            .motionStaggeredEntrance(index: 3, kind: .tabSheet)
+            .padding(.horizontal, 1)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func headingButton(_ title: String, prefix: String, level: Int, fontSize: CGFloat) -> some View {
+    private func headingPill(_ title: String, prefix: String, level: Int, fontSize: CGFloat, weight: Font.Weight) -> some View {
         let isActive = controller.activeHeadingLevel == level
         return Button {
             controller.applyHeadingPrefix(prefix)
         } label: {
             Text(title)
-                .font(.system(size: fontSize, weight: level > 0 ? .bold : .regular))
+                .font(.system(size: fontSize, weight: weight))
                 .foregroundStyle(isActive ? Color.adaptiveOnAccent(colorScheme) : .primary)
-                .padding(.horizontal, 13)
+                .padding(.horizontal, 15)
                 .frame(height: 40)
                 .background(
-                    isActive ? Color.adaptiveAccent(colorScheme) : Color.primary.opacity(0.08),
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    isActive ? Color.adaptiveAccent(colorScheme) : Color.clear,
+                    in: Capsule()
                 )
         }
         .buttonStyle(.plain)
     }
 
-    private func iconKey(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func segmentedStyleKey(_ symbol: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(active ? Color.adaptiveOnAccent(colorScheme) : .primary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(height: 38)
+                .background(
+                    active ? Color.adaptiveAccent(colorScheme) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private func blockKeyLabel(_ title: String, symbol: String) -> some View {
-        VStack(spacing: 3) {
+    private func compactBlockChip(_ title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            compactChipLabel(title, symbol: symbol, active: active)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func compactChipLabel(_ title: String, symbol: String, active: Bool = false) -> some View {
+        HStack(spacing: 5) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
             Text(title)
-                .font(.caption2.weight(.medium))
+                .font(.system(size: 13, weight: .medium))
                 .lineLimit(1)
         }
-        .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity)
-        .frame(height: 46)
-        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .foregroundStyle(active ? Color.adaptiveOnAccent(colorScheme) : .primary)
+        .padding(.horizontal, 11)
+        .frame(height: 34)
+        .background(
+            active ? Color.adaptiveAccent(colorScheme) : surfaceFill,
+            in: Capsule()
+        )
     }
 }
 #endif
@@ -1129,41 +1741,8 @@ struct BlogEditorSheet: View {
             writeCanvas
                 .appPageBackground()
                 .motionBackdropRecede(showsTableAlert || showsCustomAIAlert)
-                .appNavigationTitle(post == nil ? "新建文章" : "编辑文章")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            if isDirty { showsDiscardConfirm = true } else { cleanupAndDismiss() }
-                        } label: {
-                            ToolbarActionIcon("取消", systemImage: "xmark")
-                        }
-                        .disabled(busy)
-                    }
-
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            Haptics.light()
-                            editorController.dismissKeyboard()
-                            showsArticleInfoSheet = true
-                        } label: {
-                            ToolbarActionIcon("文章信息", systemImage: "slider.horizontal.3")
-                        }
-                        .accessibilityIdentifier("blog-editor-info")
-                        .disabled(busy)
-                    }
-
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(action: saveArticle) {
-                            ToolbarActionIcon(
-                                publishState == .published ? "上架保存" : "保存草稿",
-                                systemImage: publishState == .published ? "paperplane" : "checkmark"
-                            )
-                        }
-                        .toolbarConfirmationStyle()
-                        .disabled(!canSave)
-                        .accessibilityIdentifier("blog-editor-save")
-                    }
-                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { editorTopBar }
                 .interactiveDismissDisabled(isDirty || busy)
                 .alert("未保存的文章修改", isPresented: $showsDiscardConfirm) {
                     Button("保留本地恢复草稿并退出") {
@@ -1198,83 +1777,8 @@ struct BlogEditorSheet: View {
                 } message: {
                     Text("检测到上次编辑未保存的本地恢复草稿，是否立即恢复？")
                 }
-                .overlay {
-                    MotionCenteredPanelOverlay(
-                        isPresented: $showsTableAlert,
-                        title: "插入 Markdown 表格",
-                        message: "指定需要生成的表格行数与列数。"
-                    ) {
-                        VStack(spacing: 10) {
-                            TextField("行数（不含表头，默认 3）", text: $tableRowsText)
-                                .keyboardType(.numberPad)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                            TextField("列数（默认 3）", text: $tableColsText)
-                                .keyboardType(.numberPad)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                            HStack(spacing: 10) {
-                                Button("取消") { showsTableAlert = false }
-                                    .contentActionStyle(.standard, size: .medium)
-                                    .frame(maxWidth: .infinity)
-                                Button("插入") {
-                                    editorController.insertTable(
-                                        rows: Int(tableRowsText) ?? 3,
-                                        columns: Int(tableColsText) ?? 3
-                                    )
-                                    showsTableAlert = false
-                                }
-                                .contentActionStyle(.prominent, size: .medium)
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                    }
-                }
-                .overlay {
-                    MotionCenteredPanelOverlay(
-                        isPresented: $showsCustomAIAlert,
-                        title: "AI 自定义指令",
-                        message: editorController.selectionLength > 0
-                            ? "将作用于当前选中的文字，确认后替换所选内容。"
-                            : "以全文为参考，确认后插入到光标位置。"
-                    ) {
-                        VStack(spacing: 12) {
-                            TextField("例如：改写为更简洁的技术表达", text: $customAIInstruction)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                            HStack(spacing: 10) {
-                                Button("取消") {
-                                    customAIInstruction = ""
-                                    showsCustomAIAlert = false
-                                }
-                                .contentActionStyle(.standard, size: .medium)
-                                .frame(maxWidth: .infinity)
-
-                                Button("生成") {
-                                    let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    customAIInstruction = ""
-                                    showsCustomAIAlert = false
-                                    if !instruction.isEmpty { runCustomAI(instruction: instruction) }
-                                }
-                                .contentActionStyle(.prominent, size: .medium)
-                                .disabled(customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                    }
-                }
+                .overlay { tableDimensionOverlay }
+                .overlay { customAIOverlay }
                 .photosPicker(isPresented: $showsInlinePhotoSheet, selection: $inlineImagePickerItem, matching: .images)
                 .sheet(isPresented: $showsSitePhotoInlinePicker) {
                     SitePhotoPicker(photos: library.photos(in: .published), limit: 1) { chosen in
@@ -1361,29 +1865,218 @@ struct BlogEditorSheet: View {
         }
     }
 
-    // MARK: - Calm, Distraction-Free Writing Canvas
+    // MARK: - Apple Notes Top Navigation Bar (Max 2 Trailing Buttons)
+
+    @ToolbarContentBuilder
+    private var editorTopBar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button {
+                if isDirty { showsDiscardConfirm = true } else { cleanupAndDismiss() }
+            } label: {
+                ToolbarActionIcon("取消", systemImage: "xmark")
+            }
+            .disabled(busy)
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            editorMoreMenu
+                .disabled(busy)
+        }
+
+        if #available(iOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        }
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button(action: saveArticle) {
+                ToolbarActionIcon(
+                    publishState == .published ? "上架保存" : "保存草稿",
+                    systemImage: "checkmark"
+                )
+            }
+            .toolbarConfirmationStyle()
+            .disabled(!canSave)
+            .accessibilityIdentifier("blog-editor-save")
+        }
+    }
+
+    private var editorMoreMenu: some View {
+        Menu {
+            ControlGroup {
+                Button {
+                    Haptics.light()
+                    editorController.dismissKeyboard()
+                    showsArticleInfoSheet = true
+                } label: {
+                    Label("文章信息", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityIdentifier("blog-editor-info")
+
+                Button {
+                    openAnchoredPreview()
+                } label: {
+                    Label("预览文章", systemImage: "eye")
+                }
+                .accessibilityIdentifier("blog-editor-preview")
+            }
+
+            #if canImport(UIKit)
+            if editorController.canUndo || editorController.canRedo {
+                Section("编辑记录") {
+                    if editorController.canUndo {
+                        Button {
+                            editorController.undo()
+                        } label: {
+                            Label("撤销", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                    if editorController.canRedo {
+                        Button {
+                            editorController.redo()
+                        } label: {
+                            Label("重做", systemImage: "arrow.uturn.forward")
+                        }
+                    }
+                }
+            }
+            #endif
+
+            Section("发布状态") {
+                Button {
+                    Haptics.selection()
+                    publishState = .published
+                } label: {
+                    if publishState == .published {
+                        Label("上架发表（推送后公开）", systemImage: "checkmark")
+                    } else {
+                        Label("上架发表（推送后公开）", systemImage: "arrow.up.doc")
+                    }
+                }
+
+                Button {
+                    Haptics.selection()
+                    publishState = .unpublished
+                } label: {
+                    if publishState == .unpublished {
+                        Label("未发表草稿（仅本地保存）", systemImage: "checkmark")
+                    } else {
+                        Label("未发表草稿（仅本地保存）", systemImage: "doc.text")
+                    }
+                }
+            }
+
+            Section("写作工具") {
+                Menu {
+                    aiMenuContent
+                } label: {
+                    Label("AI 写作助手", systemImage: "sparkles")
+                }
+            }
+        } label: {
+            ToolbarActionIcon("更多选项", systemImage: "ellipsis")
+        }
+        .accessibilityIdentifier("blog-editor-more")
+    }
+
+    private var tableDimensionOverlay: some View {
+        MotionCenteredPanelOverlay(
+            isPresented: $showsTableAlert,
+            title: "插入 Markdown 表格",
+            message: "指定需要生成的表格行数与列数。"
+        ) {
+            VStack(spacing: 10) {
+                TextField("行数（不含表头，默认 3）", text: $tableRowsText)
+                    .keyboardType(.numberPad)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                TextField("列数（默认 3）", text: $tableColsText)
+                    .keyboardType(.numberPad)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                HStack(spacing: 10) {
+                    Button("取消") { showsTableAlert = false }
+                        .contentActionStyle(.standard, size: .medium)
+                        .frame(maxWidth: .infinity)
+                    Button("插入") {
+                        editorController.insertTable(
+                            rows: Int(tableRowsText) ?? 3,
+                            columns: Int(tableColsText) ?? 3
+                        )
+                        showsTableAlert = false
+                    }
+                    .contentActionStyle(.prominent, size: .medium)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private var customAIOverlay: some View {
+        MotionCenteredPanelOverlay(
+            isPresented: $showsCustomAIAlert,
+            title: "AI 自定义指令",
+            message: editorController.selectionLength > 0
+                ? "将作用于当前选中的文字，确认后替换所选内容。"
+                : "以全文为参考，确认后插入到光标位置。"
+        ) {
+            VStack(spacing: 12) {
+                TextField("例如：改写为更简洁的技术表达", text: $customAIInstruction)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                HStack(spacing: 10) {
+                    Button("取消") {
+                        customAIInstruction = ""
+                        showsCustomAIAlert = false
+                    }
+                    .contentActionStyle(.standard, size: .medium)
+                    .frame(maxWidth: .infinity)
+
+                    Button("生成") {
+                        let instruction = customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                        customAIInstruction = ""
+                        showsCustomAIAlert = false
+                        if !instruction.isEmpty { runCustomAI(instruction: instruction) }
+                    }
+                    .contentActionStyle(.prominent, size: .medium)
+                    .disabled(customAIInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    // MARK: - Apple Notes Distraction-Free Writing Canvas
 
     private var writeCanvas: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField("文章标题", text: $title)
-                .font(.system(size: 24, weight: .bold))
+            metadataTriggerStrip
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+
+            TextField("文章标题", text: $title, axis: .vertical)
+                .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(.primary)
                 .tint(accent)
+                .lineLimit(1...4)
                 .submitLabel(.next)
                 .onSubmit { editorController.focusBody() }
                 .accessibilityIdentifier("blog-editor-title")
                 .padding(.horizontal, 20)
-                .padding(.top, 14)
-
-            metadataTriggerStrip
-                .padding(.horizontal, 20)
-                .padding(.top, 6)
-                .padding(.bottom, 12)
-
-            Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.065))
-                .frame(height: 0.5)
-                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
 
             if let error {
                 HStack(spacing: 6) {
@@ -1394,16 +2087,16 @@ struct BlogEditorSheet: View {
                 }
                 .foregroundStyle(.red)
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
+                .padding(.top, 4)
             }
 
             ZStack(alignment: .topLeading) {
                 if bodyText.isEmpty {
                     Text("开始撰写正文…")
-                        .font(.system(size: 15, design: .monospaced))
+                        .font(.system(size: 17))
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 21)
-                        .padding(.top, 14)
+                        .padding(.top, 10)
                         .allowsHitTesting(false)
                 }
 
@@ -1411,7 +2104,8 @@ struct BlogEditorSheet: View {
                 HighlightedMarkdownEditor(
                     text: $bodyText,
                     controller: editorController,
-                    colorScheme: colorScheme
+                    colorScheme: colorScheme,
+                    highlightTone: editorController.highlightTone
                 )
                 #else
                 TextEditor(text: $bodyText)
@@ -1424,67 +2118,37 @@ struct BlogEditorSheet: View {
         }
     }
 
-    /// Whisper-quiet single-line metadata summary that opens the native grouped
-    /// `文章信息` inspector sheet on tap — keeping the writing canvas uncluttered.
+    /// Apple Notes-style centered timestamp & quiet metadata line; tapping opens `文章信息`.
     private var metadataTriggerStrip: some View {
         Button {
             Haptics.light()
             editorController.dismissKeyboard()
             showsArticleInfoSheet = true
         } label: {
-            HStack(spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 4.5) {
-                            if publishState == .published {
-                                Circle()
-                                    .fill(accent)
-                                    .frame(width: 6, height: 6)
-                            } else {
-                                Circle()
-                                    .strokeBorder(Color.secondary, lineWidth: 1.2)
-                                    .frame(width: 6, height: 6)
-                            }
-                            Text(publishState == .published ? "已发表" : "未发表")
-                                .fontWeight(.medium)
-                                .foregroundStyle(.primary.opacity(0.76))
-                        }
-
-                        metadataDot
-                        Text(resolvedCategoryName)
-
-                        metadataDot
-                        Text(ContentDate.string(date))
-                            .monospacedDigit()
-
-                        if !tags.isEmpty {
-                            metadataDot
-                            Text("\(tags.count) 个标签")
-                        }
-
-                        if hasCustomCover {
-                            metadataDot
-                            HStack(spacing: 3) {
-                                Image(systemName: "photo")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                Text("封面")
-                            }
-                        }
-
-                        if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            metadataDot
-                            Text("摘要")
-                        }
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                Text(date, format: .dateTime.year().month().day().hour().minute())
+                    .monospacedDigit()
+                metadataDot
+                Text(resolvedCategoryName)
+                metadataDot
+                Text(publishState == .published ? "已发表" : "未发表")
+                if !tags.isEmpty {
+                    metadataDot
+                    Text("\(tags.count) 标签")
                 }
-                .allowsHitTesting(false)
-
+                if hasCustomCover {
+                    metadataDot
+                    Image(systemName: "photo")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.quaternary)
             }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
@@ -1499,138 +2163,463 @@ struct BlogEditorSheet: View {
             .foregroundStyle(.quaternary)
     }
 
-    // MARK: - Floating Apple Notes Liquid Glass Dock
+    // MARK: - Apple Notes Floating Liquid Glass Dock (Scrollable Keyboard Capsule + Resting Split Bar)
 
+    @ViewBuilder
     private var floatingEditorDock: some View {
-        HStack(spacing: 0) {
-            #if canImport(UIKit)
-            dockButton(
-                symbol: "textformat",
-                label: "格式面板",
-                activePill: editorController.isFormatPanelOpen
-            ) {
-                editorController.toggleFormatPanel {
-                    buildFormatInputView()
-                }
+        #if canImport(UIKit)
+        Group {
+            if editorController.isEditing || editorController.isFormatPanelOpen {
+                activeKeyboardToolbar
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else {
+                restingBottomBar
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            .motionToolbarButton(index: 0)
-
-            dockButton(symbol: "checklist", label: "核对清单") {
-                editorController.toggleListMarker("- [ ] ")
-            }
-            .motionToolbarButton(index: 1)
-
-            dockButton(symbol: "tablecells", label: "插入表格") {
-                showsTableAlert = true
-            }
-            .motionToolbarButton(index: 2)
-
-            Menu {
-                Section("插入图片") {
-                    Button {
-                        showsInlinePhotoSheet = true
-                    } label: {
-                        Label("从相册插入图片", systemImage: "photo.on.rectangle")
-                    }
-                    Button {
-                        showsSitePhotoInlinePicker = true
-                    } label: {
-                        Label("从照片墙插入图片", systemImage: "square.grid.2x2")
-                    }
-                }
-
-                Section("内容块") {
-                    Menu {
-                        Section("代码语言") {
-                            ForEach(["bash", "python", "swift", "latex", "nginx", "yaml", "json", "matlab", "sql", "typescript"], id: \.self) { lang in
-                                Button {
-                                    editorController.insertCodeBlock(language: lang)
-                                } label: {
-                                    Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
-                                }
-                            }
-                        }
-                        Section {
-                            Button {
-                                editorController.insertCodeBlock(language: "")
-                            } label: {
-                                Label("自动识别语言", systemImage: "sparkles")
-                            }
-                        }
-                    } label: {
-                        Label("插入代码块", systemImage: "curlybraces")
-                    }
-                    Button {
-                        editorController.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
-                    } label: {
-                        Label("插入链接", systemImage: "link")
-                    }
-                }
-            } label: {
-                dockIconView(symbol: "paperclip", activePill: false)
-            }
-            .motionToolbarButton(index: 3)
-            .accessibilityLabel("插入媒体与代码块")
-
-            Menu {
-                aiMenuContent
-            } label: {
-                dockIconView(symbol: "sparkles", activePill: false)
-            }
-            .motionToolbarButton(index: 4)
-            .accessibilityLabel("AI 写作助手")
-
-            dockButton(symbol: "eye", label: "预览文章") {
-                openAnchoredPreview()
-            }
-            .motionToolbarButton(index: 5)
-            .accessibilityIdentifier("blog-editor-preview")
-
-            dockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘") {
-                editorController.dismissKeyboard()
-            }
-            .motionToolbarButton(index: 6)
-            #endif
         }
-        .padding(.horizontal, 10)
-        .frame(height: 50)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86),
+            value: editorController.isEditing || editorController.isFormatPanelOpen
+        )
+        #endif
+    }
+
+    #if canImport(UIKit)
+    /// Horizontal scrollable Liquid Glass capsule floating right above the keyboard,
+    /// matching Apple Notes iOS 26 (格式 · 清单 · 表格 · 附件 · AI → B I U S 高亮 链接 → 缩进 引用 列表).
+    private var activeKeyboardToolbar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                keyboardToolbarPageOne
+                toolbarSubtleDivider
+                keyboardToolbarPageTwo
+                toolbarSubtleDivider
+                keyboardToolbarPageThree
+            }
+            .padding(.horizontal, 10)
+        }
+        .frame(height: 48)
         .liquidGlassCapsule(interactive: true)
-        .motionFloatingToolbar(fromBottom: true)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
     }
 
-    private func dockButton(symbol: String, label: String, activePill: Bool = false, action: @escaping () -> Void) -> some View {
+    @ViewBuilder
+    private var keyboardToolbarPageOne: some View {
+        // Page 1: Core Apple Notes controls (matches 00:00)
+        Button {
+            editorController.toggleFormatPanel {
+                buildFormatInputView()
+            }
+        } label: {
+            let isOpen = editorController.isFormatPanelOpen
+            Text("格式")
+                .font(.system(size: 15, weight: isOpen ? .semibold : .medium))
+                .foregroundStyle(isOpen ? Color.adaptiveOnAccent(colorScheme) : .primary)
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .background {
+                    if isOpen {
+                        Capsule().fill(Color.adaptiveAccent(colorScheme))
+                    }
+                }
+                .frame(height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("格式面板")
+
+        scrollableDockButton(
+            symbol: "checklist",
+            label: "核对清单",
+            active: editorController.activeListKind == .checklist
+        ) {
+            editorController.toggleListMarker("- [ ] ")
+        }
+
+        tableToolbarControl
+
+        Menu {
+            attachmentMenuContent
+        } label: {
+            scrollableDockIcon(symbol: "paperclip", active: false)
+        }
+        .accessibilityLabel("插入附件与内容块")
+
+        Menu {
+            aiMenuContent
+        } label: {
+            scrollableDockIcon(symbol: "sparkles", active: false)
+        }
+        .accessibilityLabel("AI 写作助手")
+    }
+
+    @ViewBuilder
+    private var keyboardToolbarPageTwo: some View {
+        // Page 2: Apple Notes live inline styles (matches 00:24, 00:40–01:02)
+        scrollableDockButton(
+            symbol: "bold",
+            label: "粗体",
+            active: editorController.activeInlineStyles.contains(.bold)
+        ) {
+            editorController.toggleInlineStyle(.bold)
+        }
+
+        scrollableDockButton(
+            symbol: "italic",
+            label: "斜体",
+            active: editorController.activeInlineStyles.contains(.italic)
+        ) {
+            editorController.toggleInlineStyle(.italic)
+        }
+
+        scrollableDockButton(
+            symbol: "underline",
+            label: "下划线",
+            active: editorController.activeInlineStyles.contains(.underline)
+        ) {
+            editorController.toggleInlineStyle(.underline)
+        }
+
+        scrollableDockButton(
+            symbol: "strikethrough",
+            label: "删除线",
+            active: editorController.activeInlineStyles.contains(.strikethrough)
+        ) {
+            editorController.toggleInlineStyle(.strikethrough)
+        }
+
+        scrollableDockButton(
+            symbol: "highlighter",
+            label: "高亮",
+            active: editorController.activeInlineStyles.contains(.highlight)
+        ) {
+            editorController.toggleInlineStyle(.highlight)
+        }
+
+        scrollableDockButton(symbol: "link", label: "插入链接", active: false) {
+            editorController.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
+        }
+    }
+
+    @ViewBuilder
+    private var keyboardToolbarPageThree: some View {
+        // Page 3: Indentation, quote, lists, code, preview, dismiss (matches 01:03–01:05)
+        scrollableDockButton(symbol: "decrease.indent", label: "减少缩进", active: false) {
+            editorController.shiftIndent(increase: false)
+        }
+
+        scrollableDockButton(symbol: "increase.indent", label: "增加缩进", active: false) {
+            editorController.shiftIndent(increase: true)
+        }
+
+        scrollableDockButton(
+            symbol: "text.quote",
+            label: "引用块",
+            active: editorController.activeListKind == .quote
+        ) {
+            editorController.toggleListMarker("> ")
+        }
+
+        scrollableDockButton(
+            symbol: "list.bullet",
+            label: "无序列表",
+            active: editorController.activeListKind == .bullet
+        ) {
+            editorController.toggleListMarker("- ")
+        }
+
+        scrollableDockButton(
+            symbol: "list.number",
+            label: "有序列表",
+            active: editorController.activeListKind == .numbered
+        ) {
+            editorController.toggleListMarker("1. ")
+        }
+
+        scrollableDockButton(
+            symbol: "chevron.left.forwardslash.chevron.right",
+            label: "行内代码",
+            active: editorController.activeInlineStyles.contains(.inlineCode)
+        ) {
+            editorController.toggleInlineStyle(.inlineCode)
+        }
+
+        scrollableDockButton(symbol: "eye", label: "预览文章", active: false) {
+            openAnchoredPreview()
+        }
+
+        scrollableDockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘", active: false) {
+            editorController.dismissKeyboard()
+        }
+    }
+
+    /// Apple Notes resting bottom bar when keyboard is dismissed (matches 00:37 & 01:06):
+    /// Left glass capsule [ checklist | attachment | preview ] + Right standalone circular compose/edit button.
+    @ViewBuilder
+    private var restingBottomBar: some View {
+        let barContent = HStack {
+            HStack(spacing: 4) {
+                scrollableDockButton(symbol: "checklist", label: "核对清单", active: false) {
+                    editorController.focusBody()
+                    editorController.toggleListMarker("- [ ] ")
+                }
+
+                Menu {
+                    attachmentMenuContent
+                } label: {
+                    scrollableDockIcon(symbol: "paperclip", active: false)
+                }
+                .accessibilityLabel("插入附件与内容块")
+
+                scrollableDockButton(symbol: "eye", label: "预览文章", active: false) {
+                    openAnchoredPreview()
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 48)
+            .liquidGlassCapsule(interactive: true)
+
+            Spacer(minLength: 12)
+
+            Button {
+                Haptics.light()
+                editorController.focusBody()
+            } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .liquidGlassCircle(size: 48)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("继续编辑正文")
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 10)
+        .padding(.top, 4)
+
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 16) {
+                barContent
+            }
+        } else {
+            barContent
+        }
+    }
+
+    @ViewBuilder
+    private var tableToolbarControl: some View {
+        if editorController.isCursorInTable {
+            Menu {
+                Section("行与列") {
+                    Button {
+                        editorController.addTableRow()
+                    } label: {
+                        Label("添加行", systemImage: "plus.rectangle.on.rectangle")
+                    }
+                    Button {
+                        editorController.deleteCurrentTableRow()
+                    } label: {
+                        Label("删除当前行", systemImage: "minus.rectangle")
+                    }
+                    Button {
+                        editorController.addTableColumn()
+                    } label: {
+                        Label("添加列", systemImage: "rectangle.split.2x1")
+                    }
+                    Button {
+                        editorController.deleteLastTableColumn()
+                    } label: {
+                        Label("删除末列", systemImage: "rectangle.badge.minus")
+                    }
+                }
+
+                Section("表格操作") {
+                    Button {
+                        editorController.copyCurrentTable()
+                    } label: {
+                        Label("拷贝表格", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        editorController.convertCurrentTableToText()
+                    } label: {
+                        Label("转换为文本", systemImage: "text.alignleft")
+                    }
+                    Button {
+                        showsTableAlert = true
+                    } label: {
+                        Label("插入自定义行列数表格…", systemImage: "tablecells.badge.ellipsis")
+                    }
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        editorController.deleteCurrentTable()
+                    } label: {
+                        Label("删除表格", systemImage: "trash")
+                    }
+                }
+            } label: {
+                scrollableDockIcon(symbol: "tablecells", active: true)
+            }
+            .accessibilityLabel("表格操作")
+        } else {
+            Menu {
+                Section("插入表格") {
+                    Button {
+                        editorController.insertQuickTable()
+                    } label: {
+                        Label("快速插入 2×2 表格", systemImage: "tablecells")
+                    }
+                    Button {
+                        showsTableAlert = true
+                    } label: {
+                        Label("自定义行数与列数…", systemImage: "slider.horizontal.3")
+                    }
+                }
+            } label: {
+                scrollableDockIcon(symbol: "tablecells", active: false)
+            } primaryAction: {
+                editorController.insertQuickTable()
+            }
+            .accessibilityLabel("插入表格")
+        }
+    }
+
+    @ViewBuilder
+    private var attachmentMenuContent: some View {
+        Section("照片与媒体") {
+            Button {
+                showsInlinePhotoSheet = true
+            } label: {
+                Label("选取照片插入", systemImage: "photo.on.rectangle")
+            }
+            Button {
+                showsSitePhotoInlinePicker = true
+            } label: {
+                Label("从网站照片墙插入", systemImage: "square.grid.2x2")
+            }
+        }
+
+        Section("结构与内容块") {
+            Menu {
+                Section("代码语言") {
+                    ForEach(["bash", "python", "swift", "latex", "nginx", "yaml", "json", "matlab", "sql", "typescript"], id: \.self) { lang in
+                        Button {
+                            editorController.insertCodeBlock(language: lang)
+                        } label: {
+                            Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        editorController.insertCodeBlock(language: "")
+                    } label: {
+                        Label("自动识别语言", systemImage: "sparkles")
+                    }
+                }
+            } label: {
+                Label("插入代码块", systemImage: "curlybraces")
+            }
+
+            Menu {
+                Section("提示卡片") {
+                    ForEach([MarkdownBlock.CalloutKind.note, .tip, .important, .warning, .caution], id: \.rawValue) { kind in
+                        Button {
+                            editorController.insertCallout(kind: kind)
+                        } label: {
+                            Label(kind.defaultTitle, systemImage: kind.symbol)
+                        }
+                    }
+                }
+            } label: {
+                Label("插入提示卡片", systemImage: "exclamationmark.bubble")
+            }
+
+            Menu {
+                Section("数学公式") {
+                    Button {
+                        editorController.wrapSelection(prefix: "$", suffix: "$", placeholder: "E = mc^2")
+                    } label: {
+                        Label("行内公式 ($ … $)", systemImage: "character")
+                    }
+                    Button {
+                        editorController.insertBlock("$$\n\\int_0^\\infty f(x)\\,dx\n$$", cursorOffsetFromStart: 3)
+                    } label: {
+                        Label("独立公式块 ($$ … $$)", systemImage: "function")
+                    }
+                }
+            } label: {
+                Label("插入公式", systemImage: "function")
+            }
+
+            Button {
+                showsTableAlert = true
+            } label: {
+                Label("自定义行列数表格…", systemImage: "tablecells")
+            }
+
+            Button {
+                editorController.insertDetails()
+            } label: {
+                Label("插入折叠块", systemImage: "chevron.down.square")
+            }
+
+            Button {
+                editorController.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
+            } label: {
+                Label("插入链接", systemImage: "link")
+            }
+
+            Button {
+                editorController.insertBlock("---")
+            } label: {
+                Label("插入分割线", systemImage: "minus")
+            }
+        }
+    }
+
+    private var toolbarSubtleDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
+            .frame(width: 0.75, height: 20)
+            .padding(.horizontal, 4)
+    }
+
+    private func scrollableDockButton(symbol: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            dockIconView(symbol: symbol, activePill: activePill)
+            scrollableDockIcon(symbol: symbol, active: active)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private func dockIconView(symbol: String, activePill: Bool) -> some View {
+    private func scrollableDockIcon(symbol: String, active: Bool) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 16.5, weight: activePill ? .semibold : .medium))
-            .foregroundStyle(activePill ? Color.adaptiveOnAccent(colorScheme) : .primary)
-            .frame(width: 38, height: 34)
+            .font(.system(size: 16.5, weight: active ? .semibold : .medium))
+            .foregroundStyle(active ? Color.adaptiveOnAccent(colorScheme) : .primary)
+            .frame(width: 34, height: 34)
             .background {
-                if activePill {
-                    Capsule().fill(Color.adaptiveAccent(colorScheme))
-                        .transition(.scale(scale: 0.86).combined(with: .opacity))
+                if active {
+                    Circle().fill(Color.adaptiveAccent(colorScheme))
+                        .transition(.scale(scale: 0.84).combined(with: .opacity))
                 }
             }
             .animation(
-                MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.20, for: .toolbar)),
-                value: activePill
+                MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.18, for: .toolbar)),
+                value: active
             )
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(width: 42, height: 44)
             .contentShape(Rectangle())
     }
 
-    #if canImport(UIKit)
+    private final class RetainedHostingInputView: UIInputView {
+        var hostingController: UIViewController?
+    }
+
     private func buildFormatInputView() -> UIInputView {
-        let inputView = UIInputView(frame: CGRect(x: 0, y: 0, width: 390, height: 296), inputViewStyle: .keyboard)
+        let inputView = RetainedHostingInputView(frame: CGRect(x: 0, y: 0, width: 390, height: 286), inputViewStyle: .keyboard)
         inputView.allowsSelfSizing = false
         let host = UIHostingController(
             rootView: MarkdownFormatPanel(controller: editorController) {
@@ -1639,6 +2628,7 @@ struct BlogEditorSheet: View {
         )
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
+        inputView.hostingController = host
         inputView.addSubview(host.view)
         NSLayoutConstraint.activate([
             host.view.topAnchor.constraint(equalTo: inputView.topAnchor),

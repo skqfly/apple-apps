@@ -360,64 +360,66 @@ struct TalkEditorSheet: View {
                 Label("配置 AI 写作助手…", systemImage: "gearshape")
             }
         } else {
-            Button {
-                activeAIRequest = AIWritingRequest(
-                    title: "润色说说",
-                    applyTitle: "替换正文",
-                    system: AIWritingPrompts.talkSystem,
-                    prompt: AIWritingPrompts.talkPolish(content)
-                ) { result in content = result }
-            } label: {
-                Label("润色说说", systemImage: "wand.and.stars")
-            }
-            .disabled(!hasText)
-
-            Button {
-                activeAIRequest = AIWritingRequest(
-                    title: "扩写细节",
-                    applyTitle: "替换正文",
-                    system: AIWritingPrompts.talkSystem,
-                    prompt: AIWritingPrompts.talkExpand(content)
-                ) { result in content = result }
-            } label: {
-                Label("扩写细节", systemImage: "text.append")
-            }
-            .disabled(!hasText)
-
-            Button {
-                activeAIRequest = AIWritingRequest(
-                    title: "推荐 #标签",
-                    applyTitle: "追加标签",
-                    system: AIWritingPrompts.talkSystem,
-                    prompt: AIWritingPrompts.talkRecommendTags(text: content, existingTags: existingTags)
-                ) { result in
-                    let tags = TalkPost.extractTags(from: result)
-                    if !tags.isEmpty {
-                        for t in tags where !detectedTags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
-                            insertHashtag(t)
-                        }
-                    } else {
-                        let sep = content.isEmpty || content.hasSuffix("\n") ? "" : "\n"
-                        content += sep + result
-                    }
+            Section("AI 写作") {
+                Button {
+                    activeAIRequest = AIWritingRequest(
+                        title: "润色说说",
+                        applyTitle: "替换正文",
+                        system: AIWritingPrompts.talkSystem,
+                        prompt: AIWritingPrompts.talkPolish(content)
+                    ) { result in content = result }
+                } label: {
+                    Label("润色说说", systemImage: "wand.and.stars")
                 }
-            } label: {
-                Label("智能推荐 #标签", systemImage: "number")
+                .disabled(!hasText)
+
+                Button {
+                    activeAIRequest = AIWritingRequest(
+                        title: "扩写细节",
+                        applyTitle: "替换正文",
+                        system: AIWritingPrompts.talkSystem,
+                        prompt: AIWritingPrompts.talkExpand(content)
+                    ) { result in content = result }
+                } label: {
+                    Label("扩写细节", systemImage: "text.append")
+                }
+                .disabled(!hasText)
+
+                Button {
+                    activeAIRequest = AIWritingRequest(
+                        title: "推荐 #标签",
+                        applyTitle: "追加标签",
+                        system: AIWritingPrompts.talkSystem,
+                        prompt: AIWritingPrompts.talkRecommendTags(text: content, existingTags: existingTags)
+                    ) { result in
+                        let tags = TalkPost.extractTags(from: result)
+                        if !tags.isEmpty {
+                            for t in tags where !detectedTags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                                insertHashtag(t)
+                            }
+                        } else {
+                            let sep = content.isEmpty || content.hasSuffix("\n") ? "" : "\n"
+                            content += sep + result
+                        }
+                    }
+                } label: {
+                    Label("智能推荐 #标签", systemImage: "number")
+                }
+                .disabled(!hasText)
+
+                Button {
+                    showsCustomAI = true
+                } label: {
+                    Label("自定义指令…", systemImage: "text.bubble")
+                }
             }
-            .disabled(!hasText)
 
-            Button {
-                showsCustomAI = true
-            } label: {
-                Label("自定义指令…", systemImage: "text.bubble")
-            }
-
-            Divider()
-
-            Button {
-                showsAISettings = true
-            } label: {
-                Label("AI 设置（\(AISettingsStore.shared.model)）", systemImage: "gearshape")
+            Section {
+                Button {
+                    showsAISettings = true
+                } label: {
+                    Label("AI 设置（\(AISettingsStore.shared.model)）", systemImage: "gearshape")
+                }
             }
         }
     }

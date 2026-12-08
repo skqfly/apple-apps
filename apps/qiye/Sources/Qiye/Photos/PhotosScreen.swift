@@ -315,6 +315,19 @@ struct PhotosScreen: View {
                 layoutMenuButton(.standard)
                 layoutMenuButton(.gallery)
             }
+
+            if statusFilter != .all {
+                Section {
+                    Button(role: .destructive) {
+                        Haptics.selection()
+                        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                            statusFilter = .all
+                        }
+                    } label: {
+                        Label("清除全部筛选", systemImage: "xmark.circle")
+                    }
+                }
+            }
         } label: {
             ToolbarActionIcon(
                 "筛选与视图",

@@ -801,10 +801,22 @@ private struct MarkdownFormatPanel: View {
                     headingButton("正文", prefix: "", level: 0, fontSize: 14.5)
 
                     Menu {
-                        ForEach(codeLanguages, id: \.self) { lang in
-                            Button(lang) { controller.insertCodeBlock(language: lang) }
+                        Section("代码语言") {
+                            ForEach(codeLanguages, id: \.self) { lang in
+                                Button {
+                                    controller.insertCodeBlock(language: lang)
+                                } label: {
+                                    Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
+                                }
+                            }
                         }
-                        Button("自动识别语言") { controller.insertCodeBlock(language: "") }
+                        Section {
+                            Button {
+                                controller.insertCodeBlock(language: "")
+                            } label: {
+                                Label("自动识别语言", systemImage: "sparkles")
+                            }
+                        }
                     } label: {
                         Text("代码块")
                             .font(.system(size: 14, weight: .medium, design: .monospaced))
@@ -851,11 +863,13 @@ private struct MarkdownFormatPanel: View {
             // Row 4: Rich Markdown blocks (Callout, Formula, Collapsible Details, Divider)
             HStack(spacing: 8) {
                 Menu {
-                    ForEach([MarkdownBlock.CalloutKind.note, .tip, .important, .warning, .caution], id: \.rawValue) { kind in
-                        Button {
-                            controller.insertCallout(kind: kind)
-                        } label: {
-                            Label(kind.defaultTitle, systemImage: kind.symbol)
+                    Section("提示卡片") {
+                        ForEach([MarkdownBlock.CalloutKind.note, .tip, .important, .warning, .caution], id: \.rawValue) { kind in
+                            Button {
+                                controller.insertCallout(kind: kind)
+                            } label: {
+                                Label(kind.defaultTitle, systemImage: kind.symbol)
+                            }
                         }
                     }
                 } label: {
@@ -863,15 +877,17 @@ private struct MarkdownFormatPanel: View {
                 }
 
                 Menu {
-                    Button {
-                        controller.wrapSelection(prefix: "$", suffix: "$", placeholder: "E = mc^2")
-                    } label: {
-                        Label("行内公式 ($ … $)", systemImage: "character")
-                    }
-                    Button {
-                        controller.insertBlock("$$\n\\int_0^\\infty f(x)\\,dx\n$$", cursorOffsetFromStart: 3)
-                    } label: {
-                        Label("独立公式块 ($$ … $$)", systemImage: "function")
+                    Section("插入公式") {
+                        Button {
+                            controller.wrapSelection(prefix: "$", suffix: "$", placeholder: "E = mc^2")
+                        } label: {
+                            Label("行内公式 ($ … $)", systemImage: "character")
+                        }
+                        Button {
+                            controller.insertBlock("$$\n\\int_0^\\infty f(x)\\,dx\n$$", cursorOffsetFromStart: 3)
+                        } label: {
+                            Label("独立公式块 ($$ … $$)", systemImage: "function")
+                        }
                     }
                 } label: {
                     blockKeyLabel("公式", symbol: "function")
@@ -1510,28 +1526,45 @@ struct BlogEditorSheet: View {
             .motionToolbarButton(index: 2)
 
             Menu {
-                Button {
-                    showsInlinePhotoSheet = true
-                } label: {
-                    Label("从相册插入图片", systemImage: "photo.on.rectangle")
-                }
-                Button {
-                    showsSitePhotoInlinePicker = true
-                } label: {
-                    Label("从照片墙插入图片", systemImage: "square.grid.2x2")
-                }
-                Menu {
-                    ForEach(["bash", "python", "swift", "latex", "nginx", "yaml", "json", "matlab", "sql", "typescript"], id: \.self) { lang in
-                        Button(lang) { editorController.insertCodeBlock(language: lang) }
+                Section("插入图片") {
+                    Button {
+                        showsInlinePhotoSheet = true
+                    } label: {
+                        Label("从相册插入图片", systemImage: "photo.on.rectangle")
                     }
-                    Button("自动识别语言") { editorController.insertCodeBlock(language: "") }
-                } label: {
-                    Label("插入代码块", systemImage: "curlybraces")
+                    Button {
+                        showsSitePhotoInlinePicker = true
+                    } label: {
+                        Label("从照片墙插入图片", systemImage: "square.grid.2x2")
+                    }
                 }
-                Button {
-                    editorController.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
-                } label: {
-                    Label("插入链接", systemImage: "link")
+
+                Section("内容块") {
+                    Menu {
+                        Section("代码语言") {
+                            ForEach(["bash", "python", "swift", "latex", "nginx", "yaml", "json", "matlab", "sql", "typescript"], id: \.self) { lang in
+                                Button {
+                                    editorController.insertCodeBlock(language: lang)
+                                } label: {
+                                    Label(lang, systemImage: "chevron.left.forwardslash.chevron.right")
+                                }
+                            }
+                        }
+                        Section {
+                            Button {
+                                editorController.insertCodeBlock(language: "")
+                            } label: {
+                                Label("自动识别语言", systemImage: "sparkles")
+                            }
+                        }
+                    } label: {
+                        Label("插入代码块", systemImage: "curlybraces")
+                    }
+                    Button {
+                        editorController.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
+                    } label: {
+                        Label("插入链接", systemImage: "link")
+                    }
                 }
             } label: {
                 dockIconView(symbol: "paperclip", activePill: false)

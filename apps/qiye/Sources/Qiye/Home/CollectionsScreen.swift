@@ -34,8 +34,6 @@ struct CollectionsScreen: View {
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var feedbackMessage: String?
     @State private var showsFeedback = false
-    @State private var showsCreateMenu = false
-    @State private var showsDirectorySubmenu = false
     #if DEBUG
     @State private var screenshotDestination: DirectoryKind?
     #endif
@@ -77,67 +75,6 @@ struct CollectionsScreen: View {
         .appPageBackground()
         .appLargeNavigationTitle("栖页")
         .toolbar { headerToolbar }
-        .overlay {
-            MotionAnchoredMenuOverlay(
-                isPresented: $showsCreateMenu,
-                origin: .topTrailing,
-                topInset: 6,
-                horizontalInset: 16,
-                width: 224
-            ) {
-                MotionMenuSectionHeader(title: "新建内容")
-                MotionMenuRowButton(title: "写文章", systemImage: "doc.badge.plus") {
-                    showsCreateMenu = false
-                    showsDirectorySubmenu = false
-                    showingBlogComposer = true
-                }
-                MotionMenuRowButton(title: "写说说", systemImage: "plus.bubble") {
-                    showsCreateMenu = false
-                    showsDirectorySubmenu = false
-                    showingComposer = true
-                }
-                MotionMenuRowButton(title: "传照片", systemImage: "photo.badge.plus") {
-                    showsCreateMenu = false
-                    showsDirectorySubmenu = false
-                    showingPhotoPicker = true
-                }
-                Divider().padding(.vertical, 3)
-                if isSignedIn {
-                    MotionMenuRowButton(
-                        title: "站点目录",
-                        systemImage: "square.grid.2x2",
-                        trailingChevron: true,
-                        chevronExpanded: showsDirectorySubmenu
-                    ) {
-                        Haptics.selection()
-                        showsDirectorySubmenu.toggle()
-                    }
-                    MotionSubmenuReveal(isExpanded: showsDirectorySubmenu, opensToLeft: true) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            MotionMenuRowButton(title: "添加项目", systemImage: DirectoryKind.projects.symbol) {
-                                showsCreateMenu = false
-                                showsDirectorySubmenu = false
-                                newEntry = .projects
-                            }
-                            MotionMenuRowButton(title: "添加友链", systemImage: DirectoryKind.friends.symbol) {
-                                showsCreateMenu = false
-                                showsDirectorySubmenu = false
-                                newEntry = .friends
-                            }
-                        }
-                        .padding(.leading, 12)
-                    }
-                } else {
-                    MotionMenuRowButton(title: "登录 GitHub 管理目录", systemImage: "person.crop.circle") {
-                        showsCreateMenu = false
-                        showAccount()
-                    }
-                }
-            }
-        }
-        .onChange(of: showsCreateMenu) { _, open in
-            if !open { showsDirectorySubmenu = false }
-        }
         .sheet(item: $newEntry) { kind in
             DirectoryEditor(store: directory, kind: kind)
         }
@@ -260,9 +197,47 @@ struct CollectionsScreen: View {
     }
 
     private var createMenu: some View {
-        Button {
-            Haptics.light()
-            showsCreateMenu.toggle()
+        Menu {
+            Section("新建内容") {
+                Button {
+                    showingBlogComposer = true
+                } label: {
+                    Label("写文章", systemImage: "doc.badge.plus")
+                }
+                Button {
+                    showingComposer = true
+                } label: {
+                    Label("写说说", systemImage: "plus.bubble")
+                }
+                Button {
+                    showingPhotoPicker = true
+                } label: {
+                    Label("传照片", systemImage: "photo.badge.plus")
+                }
+            }
+
+            Section("站点目录") {
+                if isSignedIn {
+                    Menu {
+                        Button {
+                            newEntry = .projects
+                        } label: {
+                            Label("添加项目", systemImage: DirectoryKind.projects.symbol)
+                        }
+                        Button {
+                            newEntry = .friends
+                        } label: {
+                            Label("添加友链", systemImage: DirectoryKind.friends.symbol)
+                        }
+                    } label: {
+                        Label("管理目录", systemImage: "square.grid.2x2")
+                    }
+                } else {
+                    Button(action: showAccount) {
+                        Label("登录 GitHub 管理目录", systemImage: "person.crop.circle")
+                    }
+                }
+            }
         } label: {
             ToolbarActionIcon("新建", systemImage: "plus")
         }

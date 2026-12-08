@@ -384,30 +384,32 @@ struct BlogDetailScreen: View {
                     }
 
                     Menu {
-                        if currentState == .published {
-                            Button {
-                                updateState(.unpublished, in: library)
-                            } label: {
-                                Label("下架到未发表", systemImage: "arrow.down.doc")
+                        Section(currentState.title) {
+                            if currentState == .published {
+                                Button {
+                                    updateState(.unpublished, in: library)
+                                } label: {
+                                    Label("下架到未发表", systemImage: "arrow.down.doc")
+                                }
+                            } else {
+                                Button {
+                                    updateState(.published, in: library)
+                                } label: {
+                                    Label("上架发表", systemImage: "arrow.up.doc")
+                                }
                             }
-                        } else {
-                            Button {
-                                updateState(.published, in: library)
-                            } label: {
-                                Label("上架发表", systemImage: "arrow.up.doc")
+
+                            Link(destination: active.websiteURL) {
+                                Label("在浏览器打开", systemImage: "safari")
                             }
                         }
 
-                        Link(destination: active.websiteURL) {
-                            Label("在浏览器打开", systemImage: "safari")
-                        }
-
-                        Divider()
-
-                        Button(role: .destructive) {
-                            confirmsTrash = true
-                        } label: {
-                            Label("移到回收站", systemImage: "trash")
+                        Section {
+                            Button(role: .destructive) {
+                                confirmsTrash = true
+                            } label: {
+                                Label("移到回收站", systemImage: "trash")
+                            }
                         }
                     } label: {
                         ToolbarActionIcon("更多操作", systemImage: "ellipsis")

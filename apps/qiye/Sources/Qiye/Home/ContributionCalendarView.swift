@@ -8,7 +8,6 @@ struct ContributionCalendarView: View {
     @State private var selectedDayID: String?
     @State private var visibleWeekID: String?
     @State private var selectedYear: Int?
-    @State private var showsYearMenu = false
     @ScaledMetric(relativeTo: .caption) private var scaledTileSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var monthLabelHeight: CGFloat = 15
     @ScaledMetric(relativeTo: .caption2) private var monthLabelWidth: CGFloat = 30
@@ -71,55 +70,6 @@ struct ContributionCalendarView: View {
                         recentActivity
                     }
                 }
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            MotionAnchoredMenuOverlay(
-                isPresented: $showsYearMenu,
-                origin: .topTrailing,
-                topInset: embeddedInForm ? 28 : 38,
-                horizontalInset: 0,
-                width: 176
-            ) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        MotionMenuSectionHeader(title: "切换年份")
-                        ForEach(availableYears, id: \.self) { year in
-                            MotionMenuRowButton(
-                                title: "\(year) 年",
-                                systemImage: "calendar",
-                                isSelected: displayedYear == year
-                            ) {
-                                Haptics.selection()
-                                showsYearMenu = false
-                                scrollTo(year: year)
-                            }
-                        }
-                        Divider().padding(.vertical, 3)
-                        MotionMenuRowButton(title: "回到最新", systemImage: "arrow.clockwise") {
-                            Haptics.medium()
-                            showsYearMenu = false
-                            selectedYear = nil
-                            withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
-                                visibleWeekID = calendar.weeks.last?.id
-                            }
-                        }
-                        Link(destination: DashboardService.profileURL) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .frame(width: 18)
-                                Text("在 GitHub 中查看")
-                                    .font(.subheadline)
-                                Spacer()
-                            }
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                        }
-                    }
-                }
-                .frame(maxHeight: embeddedInForm ? 156 : 260)
             }
         }
         .overlay(alignment: .top) {
@@ -406,9 +356,36 @@ struct ContributionCalendarView: View {
     // MARK: - Monochrome Year Capsule
 
     private var yearMenuButton: some View {
-        Button {
-            Haptics.light()
-            showsYearMenu.toggle()
+        Menu {
+            Section("切换年份") {
+                ForEach(availableYears, id: \.self) { year in
+                    Button {
+                        Haptics.selection()
+                        scrollTo(year: year)
+                    } label: {
+                        Label(
+                            "\(year) 年",
+                            systemImage: displayedYear == year ? "checkmark" : "calendar"
+                        )
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    Haptics.medium()
+                    selectedYear = nil
+                    withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+                        visibleWeekID = calendar.weeks.last?.id
+                    }
+                } label: {
+                    Label("回到最新", systemImage: "arrow.clockwise")
+                }
+
+                Link(destination: DashboardService.profileURL) {
+                    Label("在 GitHub 中查看", systemImage: "arrow.up.right")
+                }
+            }
         } label: {
             HStack(spacing: 4) {
                 Text(verbatim: "\(displayedYear)")
@@ -416,8 +393,6 @@ struct ContributionCalendarView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(showsYearMenu ? 180 : 0))
-                    .animation(MotionTokens.shared.tooltipAnimation(reduceMotion: reduceMotion), value: showsYearMenu)
             }
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 10)
@@ -437,7 +412,7 @@ struct ContributionCalendarView: View {
             .frame(minHeight: compact ? 28 : 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .accessibilityLabel("选择年份，当前为 \(displayedYear) 年")
     }
 

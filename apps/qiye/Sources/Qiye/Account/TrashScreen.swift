@@ -11,7 +11,6 @@ struct TrashScreen: View {
     @State private var isPurgeAlertPresented = false
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
-    @State private var showsFilterMenu = false
 
     enum TrashFilter: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -164,44 +163,6 @@ struct TrashScreen: View {
                     .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             }
         }
-        .overlay {
-            MotionAnchoredMenuOverlay(
-                isPresented: $showsFilterMenu,
-                origin: .topTrailing,
-                topInset: 6,
-                horizontalInset: 16,
-                width: 212
-            ) {
-                MotionMenuSectionHeader(title: "按类型筛选")
-                ForEach(TrashFilter.allCases) { item in
-                    let isSelected = filter == item
-                    let itemCount = count(for: item)
-                    MotionMenuRowButton(
-                        title: "\(item.rawValue)（\(itemCount)）",
-                        systemImage: item.systemImage,
-                        isSelected: isSelected
-                    ) {
-                        Haptics.selection()
-                        showsFilterMenu = false
-                        withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
-                            filter = item
-                        }
-                    }
-                    .accessibilityIdentifier("trash-filter-\(item.id)")
-                }
-
-                if filter != .all {
-                    Divider().padding(.vertical, 3)
-                    MotionMenuRowButton(title: "显示全部内容", systemImage: "xmark.circle") {
-                        Haptics.selection()
-                        showsFilterMenu = false
-                        withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
-                            filter = .all
-                        }
-                    }
-                }
-            }
-        }
         .toolbar {
             if totalCount > 0 {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -242,9 +203,38 @@ struct TrashScreen: View {
     // MARK: - Top-Right Filter Menu & Active Filter Bar
 
     private var filterMenu: some View {
-        Button {
-            Haptics.light()
-            showsFilterMenu.toggle()
+        Menu {
+            Section("按类型筛选") {
+                ForEach(TrashFilter.allCases) { item in
+                    let isSelected = filter == item
+                    let itemCount = count(for: item)
+                    Button {
+                        Haptics.selection()
+                        withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+                            filter = item
+                        }
+                    } label: {
+                        Label(
+                            "\(item.rawValue)（\(itemCount)）",
+                            systemImage: isSelected ? "checkmark" : item.systemImage
+                        )
+                    }
+                    .accessibilityIdentifier("trash-filter-\(item.id)")
+                }
+            }
+
+            if filter != .all {
+                Section {
+                    Button(role: .destructive) {
+                        Haptics.selection()
+                        withAnimation(MotionTokens.shared.listAnimation(reduceMotion: reduceMotion)) {
+                            filter = .all
+                        }
+                    } label: {
+                        Label("显示全部内容", systemImage: "xmark.circle")
+                    }
+                }
+            }
         } label: {
             ToolbarActionIcon(
                 "筛选",

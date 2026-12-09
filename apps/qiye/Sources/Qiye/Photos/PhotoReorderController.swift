@@ -488,6 +488,31 @@ struct PhotoReorderScrollViewBridge: UIViewRepresentable {
                 }
                 current = candidate.superview
             }
+
+            // SwiftUI can host the representable alongside the native scroll view.
+            guard let window = view.window else { return nil }
+            let anchorFrame = view.convert(view.bounds, to: window)
+            guard !anchorFrame.isEmpty else { return nil }
+
+            func matchingScroll(in parent: UIView) -> UIScrollView? {
+                for child in parent.subviews where !child.isHidden {
+                    if let scroll = child as? UIScrollView {
+                        let viewport = scroll.convert(scroll.bounds, to: window)
+                        if viewport.intersects(anchorFrame),
+                           abs(viewport.width - anchorFrame.width) <= 2 {
+                            return scroll
+                        }
+                    }
+                    if let nested = matchingScroll(in: child) { return nested }
+                }
+                return nil
+            }
+
+            current = view.superview
+            while let candidate = current, candidate !== window {
+                if let scroll = matchingScroll(in: candidate) { return scroll }
+                current = candidate.superview
+            }
             return nil
         }
 

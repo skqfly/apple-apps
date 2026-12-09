@@ -132,8 +132,8 @@ final class TimelineFlowTests: XCTestCase {
     }
 
     private func triggerRowAction(swipeTitle: String, contextTitle: String, on row: XCUIElement, fallbackAnchor: XCUIElement) {
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.08))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.08))
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.08))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.08))
         start.press(forDuration: 0.05, thenDragTo: end)
         let swipeButton = app.buttons[swipeTitle].firstMatch
         if swipeButton.waitForExistence(timeout: 3) {
@@ -295,10 +295,14 @@ final class TimelineFlowTests: XCTestCase {
         body.tap()
         let format = app.buttons["blog-editor-format"]
         XCTAssertTrue(format.waitForExistence(timeout: 8))
-        let initialFrame = format.frame
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        let initialX = format.frame.midX
+        let initialGap = keyboard.frame.minY - format.frame.maxY
         format.swipeLeft()
-        XCTAssertEqual(format.frame.midX, initialFrame.midX, accuracy: 2)
-        XCTAssertEqual(format.frame.midY, initialFrame.midY, accuracy: 2)
+        XCTAssertTrue(format.isHittable)
+        XCTAssertEqual(format.frame.midX, initialX, accuracy: 2)
+        XCTAssertEqual(keyboard.frame.minY - format.frame.maxY, initialGap, accuracy: 3)
         capture("Fixed glass editor toolbar")
 
         format.tap()
@@ -314,8 +318,8 @@ final class TimelineFlowTests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.tap()
         let manual = app.buttons["手动排序"].firstMatch
-        if manual.waitForExistence(timeout: 3) { manual.tap() }
-        else { app.tap() }
+        XCTAssertTrue(manual.waitForExistence(timeout: 5))
+        manual.tap()
 
         let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "photo-tile-"))
         let first = tiles.firstMatch
@@ -329,9 +333,12 @@ final class TimelineFlowTests: XCTestCase {
         moving.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.45, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(moving.exists)
-        let landedFrame = moving.frame
-        XCTAssertGreaterThan(hypot(landedFrame.midX - originalFrame.midX, landedFrame.midY - originalFrame.midY),
-                             24, "The dragged photo must land at its new grid position")
+        let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let landedFrame = moving.frame
+            return hypot(landedFrame.midX - originalFrame.midX, landedFrame.midY - originalFrame.midY) > 24
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed,
+                       "The dragged photo must land at its new grid position")
         capture("Photo order after drag")
 
         menu.tap()

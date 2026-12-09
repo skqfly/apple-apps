@@ -219,6 +219,7 @@ private struct AppNavigationHeading: View {
             .lineLimit(1)
             .fixedSize()
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("app-nav-heading")
     }
 }
 

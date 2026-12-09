@@ -297,10 +297,14 @@ final class TimelineFlowTests: XCTestCase {
         XCTAssertTrue(format.waitForExistence(timeout: 8))
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        let toolbar = app.descendants(matching: .any)["blog-editor-toolbar"].firstMatch
+        XCTAssertTrue(toolbar.exists)
         let initialX = format.frame.midX
         let initialGap = keyboard.frame.minY - format.frame.maxY
-        format.swipeLeft()
+        toolbar.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: toolbar.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)))
         XCTAssertTrue(format.isHittable)
+        XCTAssertTrue(keyboard.exists, "Swiping across the fixed toolbar must neither drag it nor trigger format panel")
         XCTAssertEqual(format.frame.midX, initialX, accuracy: 2)
         XCTAssertEqual(keyboard.frame.minY - format.frame.maxY, initialGap, accuracy: 3)
         capture("Fixed glass editor toolbar")
@@ -318,8 +322,12 @@ final class TimelineFlowTests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.tap()
         let manual = app.buttons["手动排序"].firstMatch
-        XCTAssertTrue(manual.waitForExistence(timeout: 5))
-        manual.tap()
+        if manual.waitForExistence(timeout: 2) {
+            manual.tap()
+        } else {
+            XCTAssertTrue(app.buttons["按月份分组"].firstMatch.exists)
+            menu.tap()
+        }
 
         let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "photo-tile-"))
         let first = tiles.firstMatch
@@ -331,8 +339,14 @@ final class TimelineFlowTests: XCTestCase {
         let originalFrame = moving.frame
 
         moving.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.45, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            .press(
+                forDuration: 0.5,
+                thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                withVelocity: .default,
+                thenHoldForDuration: 0.2
+            )
         XCTAssertTrue(moving.exists)
+        XCTAssertFalse(app.buttons["media-viewer-close"].exists, "Dropping a dragged photo must not open the lightbox")
         let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let landedFrame = moving.frame
             return hypot(landedFrame.midX - originalFrame.midX, landedFrame.midY - originalFrame.midY) > 24

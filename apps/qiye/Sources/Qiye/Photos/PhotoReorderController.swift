@@ -37,11 +37,16 @@ final class PhotoReorderController {
         activePhoto != nil && isLifted
     }
 
+    var shouldAllowTap: Bool {
+        activePhoto == nil && (CFAbsoluteTimeGetCurrent() - lastDragEndTime) > 0.35
+    }
+
     @ObservationIgnored private var tiles: [String: TileRecord] = [:]
     @ObservationIgnored private var activeSectionID: String?
     @ObservationIgnored private var activeState: ContentStatusFilter?
     @ObservationIgnored private var touchOffsetFromCenter: CGSize = .zero
     @ObservationIgnored private var lastSwapTime: TimeInterval = 0
+    @ObservationIgnored private var lastDragEndTime: TimeInterval = 0
     @ObservationIgnored private var lastSwappedTargetID: String?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var originalOrder: [String] = []
@@ -186,6 +191,7 @@ final class PhotoReorderController {
         commit: @escaping (ContentStatusFilter, [String]) -> Void
     ) {
         guard let active = activePhoto, let state = activeState else { return }
+        lastDragEndTime = CFAbsoluteTimeGetCurrent()
 
         if !cancelled, let order = liveOrderByState[state], order != originalOrder {
             pendingCommitState = state
@@ -236,6 +242,9 @@ final class PhotoReorderController {
             pendingCommitHandler = nil
         }
 
+        if activePhoto != nil {
+            lastDragEndTime = CFAbsoluteTimeGetCurrent()
+        }
         var cleanup = Transaction(animation: nil)
         cleanup.disablesAnimations = true
         withTransaction(cleanup) {
@@ -306,6 +315,12 @@ final class PhotoReorderController {
 
 // MARK: - Tile Frame Registration Modifier
 
+private struct PhotoTileGeometrySnapshot: Equatable {
+    let frame: CGRect
+    let sectionID: String
+    let state: ContentStatusFilter
+}
+
 private struct PhotoReorderTileModifier: ViewModifier {
     let controller: PhotoReorderController
     let photo: WebsitePhoto
@@ -316,14 +331,18 @@ private struct PhotoReorderTileModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { newFrame in
+            .onGeometryChange(for: PhotoTileGeometrySnapshot.self) { proxy in
+                PhotoTileGeometrySnapshot(
+                    frame: proxy.frame(in: .global),
+                    sectionID: sectionID,
+                    state: state
+                )
+            } action: { snapshot in
                 controller.registerTile(
                     photo: photo,
-                    sectionID: sectionID,
-                    state: state,
-                    frame: newFrame,
+                    sectionID: snapshot.sectionID,
+                    state: snapshot.state,
+                    frame: snapshot.frame,
                     token: token
                 )
             }
@@ -451,7 +470,7 @@ struct PhotoReorderScrollViewBridge: UIViewRepresentable {
 
             let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
             recognizer.minimumPressDuration = 0.28
-            recognizer.allowableMovement = 10
+            recognizer.allowableMovement = 14
             recognizer.cancelsTouchesInView = true
             recognizer.delegate = self
             found.addGestureRecognizer(recognizer)
@@ -530,7 +549,27 @@ struct PhotoReorderScrollViewBridge: UIViewRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            false
+            if otherGestureRecognizer === scrollView?.panGestureRecognizer ||
+                otherGestureRecognizer === scrollView?.pinchGestureRecognizer {
+                return false
+            }
+            if otherGestureRecognizer is UIPanGestureRecognizer,
+               otherGestureRecognizer.view is UIScrollView {
+                return false
+            }
+            return true
+        }
+
+        private func cancelChildPressRecognizers(in root: UIView, keeping active: UIGestureRecognizer) {
+            for subview in root.subviews {
+                for gesture in subview.gestureRecognizers ?? [] where gesture !== active {
+                    if gesture.state == .began || gesture.state == .changed {
+                        gesture.isEnabled = false
+                        gesture.isEnabled = true
+                    }
+                }
+                cancelChildPressRecognizers(in: subview, keeping: active)
+            }
         }
 
         // MARK: Gesture Action
@@ -555,6 +594,7 @@ struct PhotoReorderScrollViewBridge: UIViewRepresentable {
                 ) {
                     isTrackingDrag = true
                     scrollView.panGestureRecognizer.isEnabled = false
+                    cancelChildPressRecognizers(in: scrollView, keeping: recognizer)
                     startAutoScroll()
                 }
             case .changed:

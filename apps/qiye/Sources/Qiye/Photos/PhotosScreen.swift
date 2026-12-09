@@ -914,7 +914,7 @@ struct PhotosScreen: View {
         let photoState = library.stateOfPhoto(photo.id)
 
         return Button {
-            guard !reorderController.isDragging else { return }
+            guard reorderController.shouldAllowTap else { return }
             open(.website(photo))
         } label: {
             ZStack {

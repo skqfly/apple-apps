@@ -1615,6 +1615,7 @@ struct BlogEditorSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var editorController = MarkdownEditorController()
+    @FocusState private var isTitleFocused: Bool
 
     private let initialSnapshot: String
     private let recoverySlot: String
@@ -1894,7 +1895,7 @@ struct BlogEditorSheet: View {
             ControlGroup {
                 Button {
                     Haptics.light()
-                    editorController.dismissKeyboard()
+                    dismissAllKeyboards()
                     showsArticleInfoSheet = true
                 } label: {
                     Label("文章信息", systemImage: "slider.horizontal.3")
@@ -2060,8 +2061,12 @@ struct BlogEditorSheet: View {
                 .foregroundStyle(.primary)
                 .tint(accent)
                 .lineLimit(1...4)
+                .focused($isTitleFocused)
                 .submitLabel(.next)
-                .onSubmit { editorController.focusBody() }
+                .onSubmit {
+                    isTitleFocused = false
+                    editorController.focusBody()
+                }
                 .accessibilityIdentifier("blog-editor-title")
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
@@ -2111,7 +2116,7 @@ struct BlogEditorSheet: View {
     private var metadataTriggerStrip: some View {
         Button {
             Haptics.light()
-            editorController.dismissKeyboard()
+            dismissAllKeyboards()
             showsArticleInfoSheet = true
         } label: {
             HStack(spacing: 5) {
@@ -2157,17 +2162,20 @@ struct BlogEditorSheet: View {
     @ViewBuilder
     private var floatingEditorDock: some View {
         #if canImport(UIKit)
+        let showsActiveToolbar = editorController.isEditing || editorController.isFormatPanelOpen
         Group {
-            if editorController.isEditing || editorController.isFormatPanelOpen {
+            if showsActiveToolbar {
                 activeKeyboardToolbar
                     .transition(.opacity)
-            } else {
+            } else if !isTitleFocused {
                 restingBottomBar
                     .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14),
-                   value: editorController.isEditing || editorController.isFormatPanelOpen)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16),
+                   value: showsActiveToolbar)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16),
+                   value: isTitleFocused)
         #endif
     }
 
@@ -2203,12 +2211,19 @@ struct BlogEditorSheet: View {
             .accessibilityLabel("AI 写作助手")
 
             dockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘", active: false) {
-                editorController.dismissKeyboard()
+                dismissAllKeyboards()
             }
         }
         .padding(.horizontal, 8)
         .frame(height: 48)
         .liquidGlassCapsule(interactive: false)
+        .contentShape(Capsule())
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { _ in }
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("blog-editor-toolbar")
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
     }
@@ -2686,10 +2701,17 @@ struct BlogEditorSheet: View {
 
     // MARK: - Actions & Draft Recovery
 
+    private func dismissAllKeyboards() {
+        isTitleFocused = false
+        #if canImport(UIKit)
+        editorController.dismissKeyboard()
+        #endif
+    }
+
     private func openAnchoredPreview() {
         Haptics.light()
         previewFocusOffset = editorController.currentPreviewFocusOffset()
-        editorController.dismissKeyboard()
+        dismissAllKeyboards()
         showsPreviewSheet = true
     }
 

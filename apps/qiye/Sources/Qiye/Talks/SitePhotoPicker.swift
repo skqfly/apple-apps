@@ -51,15 +51,13 @@ struct SitePhotoPicker: View {
                 }.padding(12)
             }
             .appPageBackground()
-            .appNavigationTitle(selected.isEmpty ? "照片墙" : "照片墙 · 已选 \(selected.count) 张")
+            .appNavigationTitle(
+                selected.isEmpty ? "照片墙" : "照片墙 · 已选 \(selected.count) 张",
+                leadingCloseLabel: "取消"
+            ) {
+                dismiss()
+            }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        ToolbarActionIcon("取消", systemImage: "xmark")
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         confirm()

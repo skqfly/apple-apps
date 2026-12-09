@@ -90,16 +90,9 @@ struct AIResultSheet: View {
             .padding(.top, 8)
             .padding(.bottom, 14)
             .appPageBackground()
-            .appNavigationTitle(request.title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        streamTask?.cancel()
-                        dismiss()
-                    } label: {
-                        ToolbarActionIcon("关闭", systemImage: "xmark")
-                    }
-                }
+            .appNavigationTitle(request.title) {
+                streamTask?.cancel()
+                dismiss()
             }
             .onAppear { startStream() }
             .onDisappear { streamTask?.cancel() }

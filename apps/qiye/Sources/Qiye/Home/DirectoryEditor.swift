@@ -66,12 +66,11 @@ struct DirectoryEditor: View {
             .tint(Color.appAccent)
             .scrollContentBackground(.hidden)
             .appPageBackground()
-            .appNavigationTitle((original == nil ? "添加" : "编辑") + kind.title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { ToolbarActionIcon("关闭", systemImage: "xmark") }
-                        .disabled(saving)
-                }
+            .appNavigationTitle(
+                (original == nil ? "添加" : "编辑") + kind.title,
+                leadingCloseDisabled: saving
+            ) {
+                dismiss()
             }
         }
         .interactiveDismissDisabled(saving)

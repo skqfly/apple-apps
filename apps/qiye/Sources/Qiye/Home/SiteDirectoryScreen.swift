@@ -236,11 +236,10 @@ private struct DirectoryEntrySheet: View {
                 .frame(maxWidth: .infinity)
             }
             .appPageBackground()
-            .appNavigationTitle(kind.title)
+            .appNavigationTitle(kind.title) {
+                dismiss()
+            }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { ToolbarActionIcon("关闭", systemImage: "xmark") }
-                }
                 if canEdit {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { isEditing = true } label: { ToolbarActionIcon("编辑\(kind.title)", systemImage: "pencil") }

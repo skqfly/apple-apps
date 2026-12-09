@@ -158,7 +158,13 @@ struct PhotosScreen: View {
                 onRetrySync: retrySync,
                 isHidden: isSelecting
             )
-            .appNavigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
+            .appNavigationTitle(
+                isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片",
+                leadingCloseLabel: "取消选择",
+                onLeadingClose: isSelecting ? {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { exitSelection() }
+                } : nil
+            )
             .toolbar { topBarToolbar }
             .refreshable { await refresh() }
             .task { await handleInitialLoad() }
@@ -311,15 +317,6 @@ struct PhotosScreen: View {
     @ToolbarContentBuilder
     private var topBarToolbar: some ToolbarContent {
         if isSelecting {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { exitSelection() }
-                } label: {
-                    ToolbarActionIcon("取消选择", systemImage: "xmark")
-                }
-                .accessibilityLabel("取消选择")
-            }
-
             ToolbarItem(placement: .topBarTrailing) {
                 let selectable = displayedWebsitePhotos
                 let allSelected = !selectable.isEmpty && selectedPhotoIDs.count == selectable.count

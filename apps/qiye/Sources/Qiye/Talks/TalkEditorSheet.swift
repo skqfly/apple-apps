@@ -162,17 +162,14 @@ struct TalkEditorSheet: View {
             }
             .appPageBackground()
             .motionBackdropRecede(showsCustomAI)
-            .appNavigationTitle(post == nil ? "写说说" : "编辑说说")
+            .appNavigationTitle(
+                post == nil ? "写说说" : "编辑说说",
+                leadingCloseLabel: "取消",
+                leadingCloseDisabled: busy
+            ) {
+                if dirty { discard = true } else { dismiss() }
+            }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        if dirty { discard = true } else { dismiss() }
-                    } label: {
-                        ToolbarActionIcon("取消", systemImage: "xmark")
-                    }
-                    .disabled(busy)
-                }
-
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         save()

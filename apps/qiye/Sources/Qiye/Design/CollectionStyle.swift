@@ -165,10 +165,24 @@ enum AppPageLayout {
 
 extension View {
     /// Keep the accessible navigation title while placing the visible label on the leading edge.
-    func appNavigationTitle(_ title: String) -> some View {
+    func appNavigationTitle(
+        _ title: String,
+        leadingCloseLabel: String = "关闭",
+        leadingCloseDisabled: Bool = false,
+        onLeadingClose: (() -> Void)? = nil
+    ) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let onLeadingClose {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onLeadingClose) {
+                            ToolbarActionIcon(leadingCloseLabel, systemImage: "xmark")
+                        }
+                        .disabled(leadingCloseDisabled)
+                    }
+                }
+
                 if #available(iOS 26.0, *) {
                     ToolbarItem(placement: .topBarLeading) {
                         AppNavigationHeading(title: title)
@@ -203,6 +217,7 @@ private struct AppNavigationHeading: View {
         Text(title)
             .font(.headline.weight(.semibold))
             .lineLimit(1)
+            .fixedSize()
             .accessibilityAddTraits(.isHeader)
     }
 }

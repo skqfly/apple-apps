@@ -292,6 +292,12 @@ final class TimelineFlowTests: XCTestCase {
 
         let body = app.textViews["blog-editor-body"]
         XCTAssertTrue(body.waitForExistence(timeout: 5))
+        let editorHeading = app.navigationBars.staticTexts["写文章"].firstMatch
+        let cancelButton = app.navigationBars.buttons["取消"].firstMatch
+        XCTAssertTrue(editorHeading.exists)
+        XCTAssertTrue(cancelButton.exists)
+        XCTAssertGreaterThan(editorHeading.frame.width, 45, "3-character leading title must not be truncated")
+        XCTAssertGreaterThan(editorHeading.frame.minX, cancelButton.frame.midX, "Sheet title must sit to the right of the close button")
         body.tap()
         let format = app.buttons["blog-editor-format"]
         XCTAssertTrue(format.waitForExistence(timeout: 8))

@@ -5,6 +5,7 @@ struct HomeScreen: View {
     let pending: PendingChangesStore
     let repository: GitHubRepository
     let canPush: Bool
+    var onClose: (() -> Void)? = nil
     @State private var pushMessage: String?
     @State private var showsPushResult = false
     @State private var showsPendingPushResult = false
@@ -50,7 +51,7 @@ struct HomeScreen: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .appPageBackground()
-        .appNavigationTitle("发布工作台")
+        .appNavigationTitle("发布工作台", onLeadingClose: onClose)
         .toolbar { headerActions }
         .sheet(isPresented: $showsPendingDetails) {
             pendingDetails

@@ -99,32 +99,23 @@ struct AppNavigationView: View {
         }
         .sheet(isPresented: $showingLoginSheet) {
             NavigationStack {
-                GitHubLoginScreen(store: account)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button {
-                                showingLoginSheet = false
-                            } label: {
-                                ToolbarActionIcon("关闭", systemImage: "xmark")
-                            }
-                        }
-                    }
+                GitHubLoginScreen(store: account) {
+                    showingLoginSheet = false
+                }
             }
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(30)
         }
         .sheet(isPresented: $showingStudio) {
             NavigationStack {
-                HomeScreen(store: dashboard, pending: pending, repository: repository, canPush: account.isSignedIn)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button {
-                                showingStudio = false
-                            } label: {
-                                ToolbarActionIcon("关闭", systemImage: "xmark")
-                            }
-                        }
-                    }
+                HomeScreen(
+                    store: dashboard,
+                    pending: pending,
+                    repository: repository,
+                    canPush: account.isSignedIn
+                ) {
+                    showingStudio = false
+                }
             }
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(30)

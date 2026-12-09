@@ -1731,7 +1731,13 @@ struct BlogEditorSheet: View {
             writeCanvas
                 .appPageBackground()
                 .motionBackdropRecede(showsTableAlert || showsCustomAIAlert)
-                .appNavigationTitle(post == nil ? "写文章" : "编辑文章")
+                .appNavigationTitle(
+                    post == nil ? "写文章" : "编辑文章",
+                    leadingCloseLabel: "取消",
+                    leadingCloseDisabled: busy
+                ) {
+                    if isDirty { showsDiscardConfirm = true } else { cleanupAndDismiss() }
+                }
                 .toolbar { editorTopBar }
                 .interactiveDismissDisabled(isDirty || busy)
                 .alert("未保存的文章修改", isPresented: $showsDiscardConfirm) {
@@ -1859,15 +1865,6 @@ struct BlogEditorSheet: View {
 
     @ToolbarContentBuilder
     private var editorTopBar: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
-            Button {
-                if isDirty { showsDiscardConfirm = true } else { cleanupAndDismiss() }
-            } label: {
-                ToolbarActionIcon("取消", systemImage: "xmark")
-            }
-            .disabled(busy)
-        }
-
         ToolbarItem(placement: .topBarTrailing) {
             editorMoreMenu
                 .disabled(busy)

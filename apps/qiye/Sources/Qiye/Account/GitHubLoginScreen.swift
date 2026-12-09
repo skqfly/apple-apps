@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GitHubLoginScreen: View {
     let store: AccountStore
+    var onClose: (() -> Void)? = nil
     @State private var token = ""
     @State private var confirmsLogout = false
     @State private var showsClassicToken = false
@@ -178,7 +179,7 @@ struct GitHubLoginScreen: View {
             }
         }
         .formStyle(.grouped)
-        .appNavigationTitle("GitHub 账户")
+        .appNavigationTitle("GitHub 账户", onLeadingClose: onClose)
         .alert("退出 GitHub 登录？", isPresented: $confirmsLogout) {
             Button("取消", role: .cancel) { }
             Button("退出登录", role: .destructive) {

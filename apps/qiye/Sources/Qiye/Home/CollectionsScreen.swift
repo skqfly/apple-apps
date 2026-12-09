@@ -64,9 +64,9 @@ struct CollectionsScreen: View {
             .frame(maxWidth: .infinity)
         }
         .appPageBackground()
-        .appLargeNavigationTitle("栖页")
+        .appNavigationTitle("栖页")
         .toolbar { headerToolbar }
-        .liveWorkActivityOverlay(
+        .liveWorkActivityUnderTitle(
             publishProgress: pending.publishProgress,
             syncProgress: syncProgress,
             syncError: syncError,
@@ -162,21 +162,14 @@ struct CollectionsScreen: View {
 
     @ToolbarContentBuilder
     private var headerToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
             Button(action: showAccount) {
                 ProfileAvatar(isSignedIn: isSignedIn, avatarURL: avatarURL)
             }
             .accessibilityLabel("个人中心")
             .accessibilityIdentifier("home-account-button")
-        }
 
-        // Plan 1: Single symmetrical circular `+` when synced; add clean publish shortcut only when pending.
-        if pending.changes.isEmpty {
-            ToolbarItem(placement: .topBarTrailing) {
-                createMenu
-            }
-        } else {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            if !pending.changes.isEmpty {
                 Button {
                     Haptics.light()
                     showStudio()
@@ -188,9 +181,9 @@ struct CollectionsScreen: View {
                 }
                 .accessibilityLabel("发布工作台，\(pending.changes.count) 项待推送")
                 .accessibilityIdentifier("home-pending-publish-button")
-
-                createMenu
             }
+
+            createMenu
         }
     }
 
@@ -365,6 +358,10 @@ struct CollectionsScreen: View {
         return "查看站点与发布工作台"
     }
 
+    private var isWorking: Bool {
+        pending.isCommitting || (syncProgress.map { !$0.isSilentCheck && !$0.isFinished } ?? false)
+    }
+
     private var pulseStatusAccessibilityLabel: String {
         if pending.isCommitting {
             return "正在推送改动，查看发布工作台"
@@ -372,35 +369,14 @@ struct CollectionsScreen: View {
         if !pending.changes.isEmpty {
             return "\(pending.changes.count) 项待推送，打开发布工作台"
         }
+        if syncError != nil { return "同步未完成，打开发布工作台" }
+        if isWorking { return "正在同步，打开发布工作台" }
         return "内容已同步，打开发布工作台"
     }
 
     @ViewBuilder
     private var pulseStatusCapsule: some View {
-        if pending.isCommitting {
-            let fraction = pending.publishProgress?.fraction ?? 0.08
-            let pct = Int((min(1, max(0, fraction)) * 100).rounded())
-            HStack(spacing: 5) {
-                RingProgressView(progress: fraction, state: .active, size: 11.5, quietTint: true)
-                Text("推送 \(pct)%")
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.048),
-                in: Capsule()
-            )
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
-                        lineWidth: 0.5
-                    )
-                    .allowsHitTesting(false)
-            }
-        } else if !pending.changes.isEmpty {
+        if !pending.changes.isEmpty && !pending.isCommitting {
             HStack(spacing: 4) {
                 Text("\(pending.changes.count) 项待推")
                     .font(.caption2.weight(.semibold).monospacedDigit())
@@ -412,31 +388,9 @@ struct CollectionsScreen: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(accent, in: Capsule())
-        } else if let syncProgress, !syncProgress.isSilentCheck, !syncProgress.isFinished {
-            let pct = Int((syncProgress.overallFraction * 100).rounded())
-            HStack(spacing: 5) {
-                RingProgressView(progress: syncProgress.overallFraction, state: .active, size: 11.5, quietTint: true)
-                Text("同步 \(pct)%")
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.048),
-                in: Capsule()
-            )
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
-                        lineWidth: 0.5
-                    )
-                    .allowsHitTesting(false)
-            }
         } else {
             HStack(spacing: 3.5) {
-                Text("已同步")
+                Text(syncError != nil ? "同步未完成" : isWorking ? "发布工作台" : "已同步")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
                 Image(systemName: "chevron.right")

@@ -299,7 +299,6 @@ enum MarkdownListKind: Hashable {
 @Observable @MainActor
 final class MarkdownEditorController {
     @ObservationIgnored weak var textView: UITextView?
-    @ObservationIgnored private var cachedFormatInputView: UIInputView?
 
     private(set) var isEditing = false
     private(set) var isFormatPanelOpen = false
@@ -425,9 +424,7 @@ final class MarkdownEditorController {
             tv.inputView = nil
             isFormatPanelOpen = false
         } else {
-            let panel = cachedFormatInputView ?? buildPanel()
-            cachedFormatInputView = panel
-            tv.inputView = panel
+            tv.inputView = buildPanel()
             isFormatPanelOpen = true
             syncSelectionState()
         }
@@ -978,15 +975,15 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
         tv.delegate = context.coordinator
+        tv.accessibilityIdentifier = "blog-editor-body"
         tv.backgroundColor = .clear
         tv.tintColor = UIColor(Color.adaptiveAccent(colorScheme))
         tv.alwaysBounceVertical = true
-        tv.keyboardDismissMode = .interactive
+        tv.keyboardDismissMode = .none
         tv.autocapitalizationType = .sentences
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
         tv.textContainerInset = UIEdgeInsets(top: 10, left: 16, bottom: 24, right: 16)
-        tv.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 140, right: 0)
         tv.font = UIFont.systemFont(ofSize: 17, weight: .regular)
         controller.textView = tv
         context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme, tone: highlightTone)
@@ -998,22 +995,15 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
         controller.textView = tv
         tv.tintColor = UIColor(Color.adaptiveAccent(colorScheme))
 
-        // Dynamic writing room: keep the last line comfortably above the dock & keyboard.
-        let room = max(120, floor(tv.bounds.height * 0.42))
-        if tv.bounds.height > 120, abs(tv.contentInset.bottom - room) > 2 {
-            var inset = tv.contentInset
-            inset.bottom = room
-            tv.contentInset = inset
-        }
-
         // Never overwrite text or attributes during active Chinese Pinyin / IME composition!
         guard tv.markedTextRange == nil else { return }
         if tv.text != text {
             let savedSelection = tv.selectedRange
             tv.text = text
             context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme, tone: highlightTone)
-            let clamped = min(savedSelection.location, (text as NSString).length)
-            tv.selectedRange = NSRange(location: clamped, length: 0)
+            let length = text.utf16.count
+            let location = min(savedSelection.location, length)
+            tv.selectedRange = NSRange(location: location, length: min(savedSelection.length, length - location))
             controller.syncSelectionState()
         } else if context.coordinator.lastScheme != colorScheme || context.coordinator.lastTone != highlightTone {
             context.coordinator.applyHighlighting(to: tv, text: text, scheme: colorScheme, tone: highlightTone)
@@ -1104,25 +1094,24 @@ private struct HighlightedMarkdownEditor: UIViewRepresentable {
             guard !isUpdatingAttributes else { return }
             let currentText = textView.text ?? ""
             parent.text = currentText
-            parent.controller.syncSelectionState()
-            guard textView.markedTextRange == nil else { return }
             highlightWorkItem?.cancel()
+            guard textView.markedTextRange == nil else { return }
+            parent.controller.syncSelectionState()
             if currentText.utf16.count <= 2_000 {
                 applyHighlighting(to: textView, text: currentText, scheme: parent.colorScheme, tone: parent.highlightTone)
             } else {
-                let scheme = parent.colorScheme
-                let tone = parent.highlightTone
                 let item = DispatchWorkItem { [weak self, weak textView] in
                     guard let self, let textView, textView.markedTextRange == nil else { return }
-                    self.applyHighlighting(to: textView, text: textView.text ?? "", scheme: scheme, tone: tone)
+                    self.applyHighlighting(to: textView, text: textView.text ?? "",
+                                           scheme: self.parent.colorScheme, tone: self.parent.highlightTone)
                 }
                 highlightWorkItem = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: item)
             }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard !isUpdatingAttributes else { return }
+            guard !isUpdatingAttributes, textView.markedTextRange == nil else { return }
             parent.controller.syncSelectionState()
         }
 
@@ -1741,7 +1730,7 @@ struct BlogEditorSheet: View {
             writeCanvas
                 .appPageBackground()
                 .motionBackdropRecede(showsTableAlert || showsCustomAIAlert)
-                .navigationBarTitleDisplayMode(.inline)
+                .appNavigationTitle(post == nil ? "写文章" : "编辑文章")
                 .toolbar { editorTopBar }
                 .interactiveDismissDisabled(isDirty || busy)
                 .alert("未保存的文章修改", isPresented: $showsDiscardConfirm) {
@@ -2163,7 +2152,7 @@ struct BlogEditorSheet: View {
             .foregroundStyle(.quaternary)
     }
 
-    // MARK: - Apple Notes Floating Liquid Glass Dock (Scrollable Keyboard Capsule + Resting Split Bar)
+    // MARK: - Editor controls
 
     @ViewBuilder
     private var floatingEditorDock: some View {
@@ -2171,187 +2160,57 @@ struct BlogEditorSheet: View {
         Group {
             if editorController.isEditing || editorController.isFormatPanelOpen {
                 activeKeyboardToolbar
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.opacity)
             } else {
                 restingBottomBar
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.opacity)
             }
         }
-        .animation(
-            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86),
-            value: editorController.isEditing || editorController.isFormatPanelOpen
-        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14),
+                   value: editorController.isEditing || editorController.isFormatPanelOpen)
         #endif
     }
 
     #if canImport(UIKit)
-    /// Horizontal scrollable Liquid Glass capsule floating right above the keyboard,
-    /// matching Apple Notes iOS 26 (格式 · 清单 · 表格 · 附件 · AI → B I U S 高亮 链接 → 缩进 引用 列表).
     private var activeKeyboardToolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                keyboardToolbarPageOne
-                toolbarSubtleDivider
-                keyboardToolbarPageTwo
-                toolbarSubtleDivider
-                keyboardToolbarPageThree
+        HStack(spacing: 2) {
+            dockButton(symbol: "textformat", label: "格式面板", active: editorController.isFormatPanelOpen) {
+                editorController.toggleFormatPanel { buildFormatInputView() }
             }
-            .padding(.horizontal, 10)
+            .accessibilityIdentifier("blog-editor-format")
+            dockButton(
+                symbol: "checklist",
+                label: "核对清单",
+                active: editorController.activeListKind == .checklist
+            ) {
+                editorController.toggleListMarker("- [ ] ")
+            }
+
+            tableToolbarControl
+
+            Menu {
+                attachmentMenuContent
+            } label: {
+                dockIcon(symbol: "paperclip", active: false)
+            }
+            .accessibilityLabel("插入附件与内容块")
+
+            Menu {
+                aiMenuContent
+            } label: {
+                dockIcon(symbol: "sparkles", active: false)
+            }
+            .accessibilityLabel("AI 写作助手")
+
+            dockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘", active: false) {
+                editorController.dismissKeyboard()
+            }
         }
+        .padding(.horizontal, 8)
         .frame(height: 48)
-        .liquidGlassCapsule(interactive: true)
+        .liquidGlassCapsule(interactive: false)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-    }
-
-    @ViewBuilder
-    private var keyboardToolbarPageOne: some View {
-        // Page 1: Core Apple Notes controls (matches 00:00)
-        Button {
-            editorController.toggleFormatPanel {
-                buildFormatInputView()
-            }
-        } label: {
-            let isOpen = editorController.isFormatPanelOpen
-            Text("格式")
-                .font(.system(size: 15, weight: isOpen ? .semibold : .medium))
-                .foregroundStyle(isOpen ? Color.adaptiveOnAccent(colorScheme) : .primary)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background {
-                    if isOpen {
-                        Capsule().fill(Color.adaptiveAccent(colorScheme))
-                    }
-                }
-                .frame(height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("格式面板")
-
-        scrollableDockButton(
-            symbol: "checklist",
-            label: "核对清单",
-            active: editorController.activeListKind == .checklist
-        ) {
-            editorController.toggleListMarker("- [ ] ")
-        }
-
-        tableToolbarControl
-
-        Menu {
-            attachmentMenuContent
-        } label: {
-            scrollableDockIcon(symbol: "paperclip", active: false)
-        }
-        .accessibilityLabel("插入附件与内容块")
-
-        Menu {
-            aiMenuContent
-        } label: {
-            scrollableDockIcon(symbol: "sparkles", active: false)
-        }
-        .accessibilityLabel("AI 写作助手")
-    }
-
-    @ViewBuilder
-    private var keyboardToolbarPageTwo: some View {
-        // Page 2: Apple Notes live inline styles (matches 00:24, 00:40–01:02)
-        scrollableDockButton(
-            symbol: "bold",
-            label: "粗体",
-            active: editorController.activeInlineStyles.contains(.bold)
-        ) {
-            editorController.toggleInlineStyle(.bold)
-        }
-
-        scrollableDockButton(
-            symbol: "italic",
-            label: "斜体",
-            active: editorController.activeInlineStyles.contains(.italic)
-        ) {
-            editorController.toggleInlineStyle(.italic)
-        }
-
-        scrollableDockButton(
-            symbol: "underline",
-            label: "下划线",
-            active: editorController.activeInlineStyles.contains(.underline)
-        ) {
-            editorController.toggleInlineStyle(.underline)
-        }
-
-        scrollableDockButton(
-            symbol: "strikethrough",
-            label: "删除线",
-            active: editorController.activeInlineStyles.contains(.strikethrough)
-        ) {
-            editorController.toggleInlineStyle(.strikethrough)
-        }
-
-        scrollableDockButton(
-            symbol: "highlighter",
-            label: "高亮",
-            active: editorController.activeInlineStyles.contains(.highlight)
-        ) {
-            editorController.toggleInlineStyle(.highlight)
-        }
-
-        scrollableDockButton(symbol: "link", label: "插入链接", active: false) {
-            editorController.wrapSelection(prefix: "[", suffix: "](https://)", placeholder: "链接标题")
-        }
-    }
-
-    @ViewBuilder
-    private var keyboardToolbarPageThree: some View {
-        // Page 3: Indentation, quote, lists, code, preview, dismiss (matches 01:03–01:05)
-        scrollableDockButton(symbol: "decrease.indent", label: "减少缩进", active: false) {
-            editorController.shiftIndent(increase: false)
-        }
-
-        scrollableDockButton(symbol: "increase.indent", label: "增加缩进", active: false) {
-            editorController.shiftIndent(increase: true)
-        }
-
-        scrollableDockButton(
-            symbol: "text.quote",
-            label: "引用块",
-            active: editorController.activeListKind == .quote
-        ) {
-            editorController.toggleListMarker("> ")
-        }
-
-        scrollableDockButton(
-            symbol: "list.bullet",
-            label: "无序列表",
-            active: editorController.activeListKind == .bullet
-        ) {
-            editorController.toggleListMarker("- ")
-        }
-
-        scrollableDockButton(
-            symbol: "list.number",
-            label: "有序列表",
-            active: editorController.activeListKind == .numbered
-        ) {
-            editorController.toggleListMarker("1. ")
-        }
-
-        scrollableDockButton(
-            symbol: "chevron.left.forwardslash.chevron.right",
-            label: "行内代码",
-            active: editorController.activeInlineStyles.contains(.inlineCode)
-        ) {
-            editorController.toggleInlineStyle(.inlineCode)
-        }
-
-        scrollableDockButton(symbol: "eye", label: "预览文章", active: false) {
-            openAnchoredPreview()
-        }
-
-        scrollableDockButton(symbol: "keyboard.chevron.compact.down", label: "收起键盘", active: false) {
-            editorController.dismissKeyboard()
-        }
     }
 
     /// Apple Notes resting bottom bar when keyboard is dismissed (matches 00:37 & 01:06):
@@ -2360,7 +2219,7 @@ struct BlogEditorSheet: View {
     private var restingBottomBar: some View {
         let barContent = HStack {
             HStack(spacing: 4) {
-                scrollableDockButton(symbol: "checklist", label: "核对清单", active: false) {
+                dockButton(symbol: "checklist", label: "核对清单", active: false) {
                     editorController.focusBody()
                     editorController.toggleListMarker("- [ ] ")
                 }
@@ -2368,17 +2227,17 @@ struct BlogEditorSheet: View {
                 Menu {
                     attachmentMenuContent
                 } label: {
-                    scrollableDockIcon(symbol: "paperclip", active: false)
+                    dockIcon(symbol: "paperclip", active: false)
                 }
                 .accessibilityLabel("插入附件与内容块")
 
-                scrollableDockButton(symbol: "eye", label: "预览文章", active: false) {
+                dockButton(symbol: "eye", label: "预览文章", active: false) {
                     openAnchoredPreview()
                 }
             }
             .padding(.horizontal, 8)
             .frame(height: 48)
-            .liquidGlassCapsule(interactive: true)
+            .liquidGlassCapsule(interactive: false)
 
             Spacer(minLength: 12)
 
@@ -2460,7 +2319,7 @@ struct BlogEditorSheet: View {
                     }
                 }
             } label: {
-                scrollableDockIcon(symbol: "tablecells", active: true)
+                dockIcon(symbol: "tablecells", active: true)
             }
             .accessibilityLabel("表格操作")
         } else {
@@ -2478,7 +2337,7 @@ struct BlogEditorSheet: View {
                     }
                 }
             } label: {
-                scrollableDockIcon(symbol: "tablecells", active: false)
+                dockIcon(symbol: "tablecells", active: false)
             } primaryAction: {
                 editorController.insertQuickTable()
             }
@@ -2580,22 +2439,15 @@ struct BlogEditorSheet: View {
         }
     }
 
-    private var toolbarSubtleDivider: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
-            .frame(width: 0.75, height: 20)
-            .padding(.horizontal, 4)
-    }
-
-    private func scrollableDockButton(symbol: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func dockButton(symbol: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            scrollableDockIcon(symbol: symbol, active: active)
+            dockIcon(symbol: symbol, active: active)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private func scrollableDockIcon(symbol: String, active: Bool) -> some View {
+    private func dockIcon(symbol: String, active: Bool) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 16.5, weight: active ? .semibold : .medium))
             .foregroundStyle(active ? Color.adaptiveOnAccent(colorScheme) : .primary)
@@ -2610,7 +2462,7 @@ struct BlogEditorSheet: View {
                 MotionTokens.shared.easeOutCurve(duration: MotionTokens.shared.duration(0.18, for: .toolbar)),
                 value: active
             )
-            .frame(width: 42, height: 44)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
 

@@ -164,16 +164,27 @@ enum AppPageLayout {
 }
 
 extension View {
-    /// Inline navigation bar title for secondary pages, sheets, and editors.
+    /// Keep the accessible navigation title while placing the visible label on the leading edge.
     func appNavigationTitle(_ title: String) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-    }
+            .toolbar {
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        AppNavigationHeading(title: title)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarLeading) {
+                        AppNavigationHeading(title: title)
+                    }
+                }
 
-    /// Compact inline navigation title for root tabs to avoid excessive top whitespace.
-    func appLargeNavigationTitle(_ title: String) -> some View {
-        navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 
     func appContentTitle() -> some View {
@@ -181,5 +192,60 @@ extension View {
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+
+private struct AppNavigationHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.headline.weight(.semibold))
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+
+/// These pins affect only the order of this device's lists.
+struct LocalContentPins: RawRepresentable {
+    private var ids: [String] = []
+
+    init() {}
+
+    init(rawValue: String) {
+        ids = (try? JSONDecoder().decode([String].self, from: Data(rawValue.utf8))) ?? []
+    }
+
+    var rawValue: String {
+        (try? JSONEncoder().encode(ids)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
+
+    func contains(_ id: String) -> Bool { ids.contains(id) }
+
+    mutating func toggle(_ id: String) {
+        if let index = ids.firstIndex(of: id) {
+            ids.remove(at: index)
+        } else {
+            ids.insert(id, at: 0)
+        }
+    }
+
+    func arranging<Item>(_ items: [Item], by id: KeyPath<Item, String>) -> [Item] {
+        guard !ids.isEmpty else { return items }
+        let pinned = Set(ids)
+        let visiblePins = items.filter { pinned.contains($0[keyPath: id]) }
+        return ids.compactMap { key in visiblePins.first { $0[keyPath: id] == key } }
+            + items.filter { !pinned.contains($0[keyPath: id]) }
+    }
+}
+
+struct ContentPinIndicator: View {
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("已置顶")
     }
 }

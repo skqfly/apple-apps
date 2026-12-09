@@ -253,6 +253,93 @@ final class TimelineFlowTests: XCTestCase {
         capture("Friends")
     }
 
+    func testTalkSwipeSeparatesPinAndEditing() {
+        let row = app.descendants(matching: .any)["talk-row-fixture-six"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10)))
+        let pin = app.buttons["置顶"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["编辑"].exists)
+        pin.tap()
+
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10)))
+        let unpin = app.buttons["取消置顶"].firstMatch
+        XCTAssertTrue(unpin.waitForExistence(timeout: 5))
+        unpin.tap()
+
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10)))
+        XCTAssertTrue(app.buttons["编辑"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["置顶"].exists)
+    }
+
+    func testBlogEditorToolbarStaysInPlace() {
+        app.tabBars.buttons["首页"].tap()
+        let heading = app.staticTexts["栖页"].firstMatch
+        let profile = app.buttons["home-account-button"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 10))
+        XCTAssertTrue(heading.exists)
+        XCTAssertLessThan(heading.frame.midX, app.frame.midX)
+        XCTAssertGreaterThan(profile.frame.midX, app.frame.midX)
+
+        let compose = app.buttons["home-quick-blog"]
+        scrollToHittable(compose)
+        XCTAssertTrue(compose.isHittable)
+        compose.tap()
+
+        let body = app.textViews["blog-editor-body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        body.tap()
+        let format = app.buttons["blog-editor-format"]
+        XCTAssertTrue(format.waitForExistence(timeout: 8))
+        let initialFrame = format.frame
+        format.swipeLeft()
+        XCTAssertEqual(format.frame.midX, initialFrame.midX, accuracy: 2)
+        XCTAssertEqual(format.frame.midY, initialFrame.midY, accuracy: 2)
+        capture("Fixed glass editor toolbar")
+
+        format.tap()
+        let bold = app.buttons["粗体"]
+        XCTAssertTrue(bold.waitForExistence(timeout: 5))
+        bold.tap()
+        capture("Editor format panel")
+    }
+
+    func testPhotoDragMovesTileInManualOrder() {
+        app.tabBars.buttons["图片"].tap()
+        let menu = app.buttons["photo-filter-menu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let manual = app.buttons["手动排序"].firstMatch
+        if manual.waitForExistence(timeout: 3) { manual.tap() }
+        else { app.tap() }
+
+        let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "photo-tile-"))
+        let first = tiles.firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let moving = app.buttons[first.identifier]
+        let second = tiles.element(boundBy: 1)
+        XCTAssertTrue(second.isHittable)
+        let target = app.buttons[second.identifier]
+        let originalFrame = moving.frame
+
+        moving.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.45, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(moving.exists)
+        let landedFrame = moving.frame
+        XCTAssertGreaterThan(hypot(landedFrame.midX - originalFrame.midX, landedFrame.midY - originalFrame.midY),
+                             24, "The dragged photo must land at its new grid position")
+        capture("Photo order after drag")
+
+        menu.tap()
+        let byMonth = app.buttons["按月份分组"].firstMatch
+        XCTAssertTrue(byMonth.waitForExistence(timeout: 5))
+        byMonth.tap()
+    }
+
     private func scrollToHittable(_ element: XCUIElement, maxSwipes: Int = 3) {
         for _ in 0..<maxSwipes where !element.isHittable {
             app.swipeUp()

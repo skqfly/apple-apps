@@ -19,6 +19,7 @@ struct PhotosScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.photoLightbox) private var photoLightbox
     @AppStorage("photos.wallLayout") private var wallLayoutRaw: String = PhotoWallLayout.standard.rawValue
+    @AppStorage("photos.manualOrder") private var showsManualOrder = false
     @State private var statusFilter: PhotoStatusFilter = ProcessInfo.processInfo.arguments.contains("--uitest-long-photo") ? .unpublished : .all
     @State private var showsPhotoPicker = false
     @State private var pickerItems: [PhotosPickerItem] = []
@@ -80,7 +81,13 @@ struct PhotosScreen: View {
     }
 
     private var wallSections: [PhotoWallSection] {
-        buildSections(photos: displayedWebsitePhotos, drafts: displayedDrafts)
+        let photos = displayedWebsitePhotos
+        let drafts = displayedDrafts
+        if showsManualOrder {
+            let items = drafts.map(PhotoWallItem.draft) + photos.map(PhotoWallItem.website)
+            return items.isEmpty ? [] : [PhotoWallSection(id: "manual", title: "手动排序", items: items)]
+        }
+        return buildSections(photos: photos, drafts: drafts)
     }
 
     private var orderedWebsitePhotos: [WebsitePhoto] {
@@ -143,7 +150,7 @@ struct PhotosScreen: View {
         photosScrollView
             .overlay { floatingReorderOverlay }
             .appPageBackground()
-            .liveWorkActivityOverlay(
+            .liveWorkActivityUnderTitle(
                 publishProgress: pending.publishProgress,
                 syncProgress: syncProgress,
                 syncError: syncError,
@@ -151,8 +158,7 @@ struct PhotosScreen: View {
                 onRetrySync: retrySync,
                 isHidden: isSelecting
             )
-            .navigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
-            .navigationBarTitleDisplayMode(.inline)
+            .appNavigationTitle(isSelecting ? "已选 \(selectedPhotoIDs.count) 张" : "图片")
             .toolbar { topBarToolbar }
             .refreshable { await refresh() }
             .task { await handleInitialLoad() }
@@ -375,6 +381,17 @@ struct PhotosScreen: View {
             }
 
             Section {
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+                        showsManualOrder.toggle()
+                    }
+                } label: {
+                    Label(showsManualOrder ? "按月份分组" : "手动排序",
+                          systemImage: showsManualOrder ? "calendar" : "arrow.up.arrow.down")
+                }
+                .accessibilityIdentifier("photo-manual-order")
+
                 Menu {
                     layoutMenuButton(.standard)
                     layoutMenuButton(.gallery)
@@ -991,12 +1008,21 @@ struct PhotosScreen: View {
     }
 
     private func stepPhotoOrder(_ photo: WebsitePhoto, state: ContentStatusFilter, offset: Int) {
+        guard let section = wallSections.first(where: { section in
+            section.items.contains { $0.id == PhotoSelection.website(photo).id }
+        }) else { return }
+        let visibleIDs = section.items.compactMap { item -> String? in
+            guard case .website(let itemPhoto) = item,
+                  library.stateOfPhoto(itemPhoto.id) == state else { return nil }
+            return itemPhoto.id
+        }
+        guard let visibleIndex = visibleIDs.firstIndex(of: photo.id),
+              visibleIDs.indices.contains(visibleIndex + offset) else { return }
         var ids = library.photos(in: state).map(\.id)
-        guard let index = ids.firstIndex(of: photo.id) else { return }
-        let target = index + offset
-        guard ids.indices.contains(target) else { return }
-        let moved = ids.remove(at: index)
-        ids.insert(moved, at: target)
+        guard let index = ids.firstIndex(of: photo.id),
+              let target = ids.firstIndex(of: visibleIDs[visibleIndex + offset]) else { return }
+        ids.remove(at: index)
+        ids.insert(photo.id, at: target)
         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
             do {
                 try library.reorderPhotos(ids, in: state)

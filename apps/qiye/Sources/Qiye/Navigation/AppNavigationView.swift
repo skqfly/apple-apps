@@ -401,7 +401,7 @@ struct AppNavigationView: View {
         )
         .appNavigationTitle(section == .home ? "栖页" : section.title)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showingAccount = true
                 } label: {

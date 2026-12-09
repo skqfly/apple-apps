@@ -22,6 +22,7 @@ struct TalksScreen: View {
     @State private var deleting: TalkPost?
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
+    @AppStorage("talks.localPins") private var pins = LocalContentPins()
     @State private var statusFilter: ContentStatusFilter?
     @State private var selectedTag: String?
     @Namespace private var imageZoom
@@ -80,7 +81,7 @@ struct TalksScreen: View {
     private var posts: [TalkPost] {
         let query = searchTerm
         let visible = statusFilter.map { library.talks(in: $0) } ?? allVisibleTalks
-        return visible.filter { post in
+        let filtered = visible.filter { post in
             if let selectedTag {
                 guard post.tags.contains(where: { $0.caseInsensitiveCompare(selectedTag) == .orderedSame }) else {
                     return false
@@ -90,6 +91,7 @@ struct TalksScreen: View {
             return post.description.localizedStandardContains(query)
                 || post.tags.contains(where: { $0.localizedStandardContains(query) })
         }
+        return pins.arranging(filtered, by: \.id)
     }
 
     var body: some View {
@@ -128,8 +130,8 @@ struct TalksScreen: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 10)
         .appPageBackground()
-        .appLargeNavigationTitle("说说")
-        .liveWorkActivityOverlay(
+        .appNavigationTitle("说说")
+        .liveWorkActivityUnderTitle(
             publishProgress: pending.publishProgress,
             syncProgress: syncProgress,
             syncError: syncError,
@@ -222,6 +224,7 @@ struct TalksScreen: View {
             pendingBadge: pendingBadge,
             isPublishing: isPublishing,
             publishFraction: progressFraction,
+            isPinned: pins.contains(post.id),
             selectedTag: selectedTag,
             onTapTag: { tag in
                 Haptics.selection()
@@ -244,6 +247,14 @@ struct TalksScreen: View {
             }
         )
         .contextMenu {
+            if state != .deleted {
+                Button {
+                    togglePin(post.id)
+                } label: {
+                    Label(pins.contains(post.id) ? "取消置顶" : "置顶",
+                          systemImage: pins.contains(post.id) ? "pin.slash" : "pin")
+                }
+            }
             talkMenuItems(for: post, state: state)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -272,33 +283,29 @@ struct TalksScreen: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                deleting = post
-            } label: {
-                Label("删除", systemImage: "trash")
+            if state != .deleted {
+                Button {
+                    togglePin(post.id)
+                } label: {
+                    Label(pins.contains(post.id) ? "取消置顶" : "置顶",
+                          systemImage: pins.contains(post.id) ? "pin.slash" : "pin")
+                }
+                .tint(editSwipeTint)
             }
-
-            Button {
-                change(post, to: state == .published ? .unpublished : .published)
-            } label: {
-                Label(
-                    state == .published ? "下架" : "发表",
-                    systemImage: state == .published ? "arrow.down.circle" : "paperplane"
-                )
-            }
-            .tint(state == .published ? .orange : .green)
-
-            Button {
-                Haptics.light()
-                editing = post
-            } label: {
-                Label("编辑", systemImage: "square.and.pencil")
-            }
-            .tint(editSwipeTint)
+        }
+        .accessibilityAction(named: Text(pins.contains(post.id) ? "取消置顶" : "置顶")) {
+            if state != .deleted { togglePin(post.id) }
         }
         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
+    }
+
+    private func togglePin(_ id: String) {
+        Haptics.selection()
+        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            pins.toggle(id)
+        }
     }
 
     @ViewBuilder
@@ -617,6 +624,7 @@ private struct TalkTimelineRow: View {
     let pendingBadge: String?
     let isPublishing: Bool
     let publishFraction: Double
+    let isPinned: Bool
     let selectedTag: String?
     let onTapTag: (String) -> Void
     let imageZoom: Namespace.ID
@@ -644,6 +652,7 @@ private struct TalkTimelineRow: View {
 
                 Spacer()
 
+                if isPinned { ContentPinIndicator() }
                 if isPublishing {
                     HStack(spacing: 6) {
                         Text("推送中 \(Int((publishFraction * 100).rounded()))%")

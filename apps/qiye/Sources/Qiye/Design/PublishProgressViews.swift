@@ -338,9 +338,8 @@ struct ModuleSyncProgressBanner: View {
     }
 }
 
-/// Whisper-quiet floating Liquid Glass micro-pill that shows real-time GitHub push / pull progress
-/// right above the tab bar with zero layout shift. Tapping expands an on-demand breakdown card.
-struct LiveWorkActivityOverlay: View {
+/// Compact push and pull progress below the navigation title. Tap to expand the details.
+struct LiveWorkActivityHeader: View {
     let publishProgress: GitHubRepository.PublishProgress?
     let syncProgress: OfflineSyncProgress?
     var syncError: String? = nil
@@ -455,8 +454,6 @@ struct LiveWorkActivityOverlay: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
         .animation(
             reduceMotion ? .easeOut(duration: 0.14) : MotionTokens.shared.toastSpring(reduceMotion: reduceMotion),
             value: mode
@@ -474,23 +471,18 @@ struct LiveWorkActivityOverlay: View {
     }
 
     private var pillAndPopoverStack: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            compactPill
+                .transition(.opacity)
+
             if isExpanded, canExpand {
                 expandedDetailCard
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)).combined(with: .move(edge: .bottom))
-                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
-
-            compactPill
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)).combined(with: .move(edge: .bottom))
-                )
         }
+        .padding(.horizontal, AppPageLayout.horizontalInset)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var compactPill: some View {
@@ -526,7 +518,7 @@ struct LiveWorkActivityOverlay: View {
                     .contentTransition(.numericText())
 
                 if canExpand {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
@@ -568,7 +560,7 @@ struct LiveWorkActivityOverlay: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .frame(maxWidth: 290)
+        .frame(maxWidth: 260, alignment: .leading)
         .overlay(alignment: .bottom) {
             if mode != .syncError {
                 GeometryReader { geo in
@@ -767,8 +759,7 @@ struct LiveWorkActivityOverlay: View {
 }
 
 extension View {
-    /// Attaches the whisper-quiet floating push / pull progress micro-pill above the bottom safe area.
-    func liveWorkActivityOverlay(
+    func liveWorkActivityUnderTitle(
         publishProgress: GitHubRepository.PublishProgress?,
         syncProgress: OfflineSyncProgress?,
         syncError: String? = nil,
@@ -776,8 +767,8 @@ extension View {
         onRetrySync: (() -> Void)? = nil,
         isHidden: Bool = false
     ) -> some View {
-        overlay(alignment: .bottom) {
-            LiveWorkActivityOverlay(
+        safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+            LiveWorkActivityHeader(
                 publishProgress: publishProgress,
                 syncProgress: syncProgress,
                 syncError: syncError,

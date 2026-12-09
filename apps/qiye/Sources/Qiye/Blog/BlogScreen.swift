@@ -11,6 +11,7 @@ struct BlogScreen: View {
     var syncError: String? = nil
     var retrySync: (() -> Void)? = nil
 
+    @AppStorage("blog.localPins") private var pins = LocalContentPins()
     @State private var statusFilter: ContentStatusFilter?
     @State private var category: String?
     @State private var selectedTag: String?
@@ -124,7 +125,7 @@ struct BlogScreen: View {
                 || post.tags.contains(where: { $0.localizedStandardContains(search) })
                 || post.body.localizedStandardContains(search)
         }
-        return newestFirst ? filtered : Array(filtered.reversed())
+        return pins.arranging(newestFirst ? filtered : Array(filtered.reversed()), by: \.path)
     }
 
     var body: some View {
@@ -169,7 +170,7 @@ struct BlogScreen: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 10)
         .appPageBackground()
-        .liveWorkActivityOverlay(
+        .liveWorkActivityUnderTitle(
             publishProgress: pending.publishProgress,
             syncProgress: syncProgress,
             syncError: syncError,
@@ -177,7 +178,7 @@ struct BlogScreen: View {
             onRetrySync: retrySync
         )
         .motionBackdropRecede(showingNewCategoryAlert)
-        .appLargeNavigationTitle("博客")
+        .appNavigationTitle("博客")
         .safeAreaInset(edge: .top, spacing: 0) {
             if let notice {
                 Text(notice)
@@ -358,13 +359,22 @@ struct BlogScreen: View {
                 state: state,
                 pendingBadge: pendingBadge,
                 isPublishing: isPublishing,
-                publishFraction: progressFraction
+                publishFraction: progressFraction,
+                isPinned: pins.contains(post.path)
             )
             .collectionZoomSource(id: post.id, namespace: articleTransition)
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityIdentifier("article-\(post.id)")
         .contextMenu {
+            if state != .deleted {
+                Button {
+                    togglePin(post.path)
+                } label: {
+                    Label(pins.contains(post.path) ? "取消置顶" : "置顶",
+                          systemImage: pins.contains(post.path) ? "pin.slash" : "pin")
+                }
+            }
             articleMenuItems(for: post, state: state)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -393,33 +403,29 @@ struct BlogScreen: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                deletingPost = post
-            } label: {
-                Label("删除", systemImage: "trash")
+            if state != .deleted {
+                Button {
+                    togglePin(post.path)
+                } label: {
+                    Label(pins.contains(post.path) ? "取消置顶" : "置顶",
+                          systemImage: pins.contains(post.path) ? "pin.slash" : "pin")
+                }
+                .tint(editSwipeTint)
             }
-
-            Button {
-                changeState(post, to: state == .published ? .unpublished : .published)
-            } label: {
-                Label(
-                    state == .published ? "下架" : "上架",
-                    systemImage: state == .published ? "arrow.down.doc" : "paperplane"
-                )
-            }
-            .tint(state == .published ? .orange : .green)
-
-            Button {
-                Haptics.light()
-                editingPost = post
-            } label: {
-                Label("编辑", systemImage: "square.and.pencil")
-            }
-            .tint(editSwipeTint)
+        }
+        .accessibilityAction(named: Text(pins.contains(post.path) ? "取消置顶" : "置顶")) {
+            if state != .deleted { togglePin(post.path) }
         }
         .listRowInsets(EdgeInsets(top: 5, leading: AppPageLayout.horizontalInset, bottom: 5, trailing: AppPageLayout.horizontalInset))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
+    }
+
+    private func togglePin(_ id: String) {
+        Haptics.selection()
+        withAnimation(reduceMotion ? nil : CollectionStyle.spring) {
+            pins.toggle(id)
+        }
     }
 
     @ViewBuilder
@@ -832,6 +838,7 @@ struct ArticleCollectionCard: View {
     var pendingBadge: String? = nil
     var isPublishing: Bool = false
     var publishFraction: Double = 0
+    var isPinned = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.offlineWebsite) private var offlineWebsite
     @Environment(\.localMediaResolver) private var localMediaResolver
@@ -844,6 +851,7 @@ struct ArticleCollectionCard: View {
                     VStack(alignment: .leading, spacing: 4) { metadata }
                 }
                 Spacer(minLength: 4)
+                if isPinned { ContentPinIndicator() }
                 if isPublishing {
                     HStack(spacing: 6) {
                         Text("推送中 \(Int((publishFraction * 100).rounded()))%")

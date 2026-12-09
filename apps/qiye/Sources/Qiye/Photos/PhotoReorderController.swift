@@ -44,6 +44,7 @@ final class PhotoReorderController {
     @ObservationIgnored private var lastSwapTime: TimeInterval = 0
     @ObservationIgnored private var lastSwappedTargetID: String?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
+    @ObservationIgnored private var originalOrder: [String] = []
     @ObservationIgnored private var pendingCommitState: ContentStatusFilter?
     @ObservationIgnored private var pendingCommitOrder: [String]?
     @ObservationIgnored private var pendingCommitHandler: ((ContentStatusFilter, [String]) -> Void)?
@@ -122,6 +123,10 @@ final class PhotoReorderController {
         flushPendingLandingIfNeeded()
         guard let record = tiles[photoID] else { return false }
 
+        let initialOrder = initialOrderForState(record.state)
+        guard initialOrder.contains(photoID) else { return false }
+        originalOrder = initialOrder
+
         activeSectionID = record.sectionID
         activeState = record.state
         touchOffsetFromCenter = CGSize(
@@ -131,7 +136,6 @@ final class PhotoReorderController {
         lastSwapTime = 0
         lastSwappedTargetID = nil
 
-        let initialOrder = initialOrderForState(record.state)
         var seed = Transaction(animation: nil)
         seed.disablesAnimations = true
         withTransaction(seed) {
@@ -183,10 +187,11 @@ final class PhotoReorderController {
     ) {
         guard let active = activePhoto, let state = activeState else { return }
 
-        let finalOrder = liveOrderByState[state]
-        pendingCommitState = state
-        pendingCommitOrder = finalOrder
-        pendingCommitHandler = commit
+        if !cancelled, let order = liveOrderByState[state], order != originalOrder {
+            pendingCommitState = state
+            pendingCommitOrder = order
+            pendingCommitHandler = commit
+        }
 
         let destFrame = tiles[active.id]?.frame
         if !cancelled {
@@ -241,6 +246,7 @@ final class PhotoReorderController {
         }
         activeSectionID = nil
         activeState = nil
+        originalOrder = []
         lastSwappedTargetID = nil
     }
 
@@ -400,6 +406,13 @@ struct PhotoReorderScrollViewBridge: UIViewRepresentable {
                 onAttachToWindow?(self)
             }
         }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if window != nil {
+                onAttachToWindow?(self)
+            }
+        }
     }
 
     @MainActor
@@ -527,6 +540,9 @@ struct PhotoReorderScrollViewBridge: UIViewRepresentable {
                 scrollView.panGestureRecognizer.isEnabled = true
                 guard isTrackingDrag else { return }
                 isTrackingDrag = false
+                if recognizer.state == .ended {
+                    controller.updateDrag(atGlobalPoint: globalPoint, reduceMotion: reduceMotion)
+                }
                 controller.endDrag(
                     cancelled: recognizer.state != .ended,
                     reduceMotion: reduceMotion,

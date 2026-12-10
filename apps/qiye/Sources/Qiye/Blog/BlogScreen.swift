@@ -238,7 +238,7 @@ struct BlogScreen: View {
         .searchable(
             text: Binding(get: { store.query }, set: { store.query = $0 }),
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "搜索文章标题、标签或正文"
+            prompt: "搜索博客"
         )
         .toolbar { topBarToolbar }
         .navigationDestination(item: $selectedPost) { post in
@@ -377,7 +377,7 @@ struct BlogScreen: View {
             }
             articleMenuItems(for: post, state: state)
         }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
                 Haptics.light()
                 editingPost = post
@@ -402,7 +402,7 @@ struct BlogScreen: View {
                 Label("删除", systemImage: "trash")
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
             if state != .deleted {
                 Button {
                     togglePin(post.path)
@@ -965,7 +965,7 @@ struct ArticleCollectionCard: View {
                 .frame(width: 5.5, height: 5.5)
 
             Text(state.title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(badgeColor(for: state))
         }
         .padding(.horizontal, 8)
@@ -987,15 +987,15 @@ struct ArticleCollectionCard: View {
         case .published:
             return colorScheme == .dark
                 ? Color(red: 0.38, green: 0.86, blue: 0.66)
-                : Color(red: 0.12, green: 0.56, blue: 0.40)
+                : Color(red: 0.06, green: 0.39, blue: 0.27)
         case .unpublished:
             return colorScheme == .dark
                 ? Color(red: 0.98, green: 0.68, blue: 0.28)
-                : Color(red: 0.90, green: 0.50, blue: 0.10)
+                : Color(red: 0.50, green: 0.29, blue: 0.06)
         case .deleted:
             return colorScheme == .dark
                 ? Color(red: 0.95, green: 0.45, blue: 0.45)
-                : Color(red: 0.82, green: 0.28, blue: 0.28)
+                : Color(red: 0.62, green: 0.15, blue: 0.18)
         }
     }
 

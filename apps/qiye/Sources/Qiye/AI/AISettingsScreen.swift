@@ -8,6 +8,13 @@ struct AISettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
+    @State private var apiProtocol: AIProtocol
+    @State private var modelIDs: [String] = []
+    @State private var modelSearch = ""
+    @State private var showsModels = false
+    @State private var isFetching = false
+    @State private var modelFeedback: String?
+    @State private var modelTask: Task<Void, Never>?
     @State private var baseURL: String
     @State private var model: String
     @State private var apiKey: String
@@ -19,96 +26,49 @@ struct AISettingsScreen: View {
     init(store: AISettingsStore = .shared, isPresentedInSheet: Bool = false) {
         self.store = store
         self.isPresentedInSheet = isPresentedInSheet
+        _apiProtocol = State(initialValue: store.apiProtocol)
         _baseURL = State(initialValue: store.baseURL)
         _model = State(initialValue: store.model)
         _apiKey = State(initialValue: store.readAPIKey())
     }
 
     private var accent: Color { Color.adaptiveAccent(colorScheme) }
-    private var onAccent: Color { Color.adaptiveOnAccent(colorScheme) }
     private var destructiveColor: Color {
         colorScheme == .dark ? .actionDestructiveOnDark : .actionDestructive
     }
 
     var body: some View {
         Form {
-            Section {
-                HStack(spacing: 12) {
-                    SettingsCircleIcon(systemImage: "sparkles", color: .purple, size: 40)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text("AI 写作助手")
-                                .font(.headline)
-                            MonochromeStatusPill(
-                                text: store.isConfigured ? "已配置" : "未配置",
-                                tone: store.isConfigured ? .accented : .subtle
-                            )
-                        }
-                        Text("兼容 OpenAI Chat Completions 协议（DeepSeek、OpenAI、硅基流动、自建代理等）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            Section("接口协议") {
+                Picker("协议", selection: $apiProtocol) {
+                    ForEach(AIProtocol.allCases, id: \.self) { item in
+                        Text(item.title).tag(item)
                     }
                 }
-                .padding(.vertical, 4)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("常用服务商预设")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-
-                    EditorialFlowLayout(spacing: 7, lineSpacing: 7) {
-                        ForEach(AIProviderPreset.presets) { preset in
-                            let selected = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                                .lowercased()
-                                .hasPrefix(preset.baseURL.lowercased())
-                            Button {
-                                Haptics.selection()
-                                baseURL = preset.baseURL
-                                if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                    AIProviderPreset.presets.contains(where: { $0.suggestedModel == model }) {
-                                    model = preset.suggestedModel
-                                }
-                                feedback = nil
-                            } label: {
-                                Text(preset.name)
-                                    .font(.caption.weight(selected ? .semibold : .medium))
-                                    .lineLimit(1)
-                                    .foregroundStyle(selected ? onAccent : .primary)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 5.5)
-                                    .background(
-                                        selected ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? [.isSelected] : [])
-                        }
-                    }
+                .onChange(of: apiProtocol) { old, new in
+                    if baseURL.isEmpty || baseURL == old.defaultBase { baseURL = new.defaultBase }
+                    apiKey = ""
+                    revealKey = false
                 }
-                .padding(.vertical, 4)
+
+                Button("使用官方 /v1 地址") {
+                    if URL(string: baseURL)?.host != URL(string: apiProtocol.defaultBase)?.host {
+                        apiKey = ""
+                        revealKey = false
+                    }
+                    baseURL = apiProtocol.defaultBase
+                }
             }
+            .disabled(isFetching || isTesting)
 
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("HTTPS 接口地址")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    TextField("https://api.deepseek.com/v1", text: $baseURL)
+                    TextField(apiProtocol.defaultBase, text: $baseURL)
                         .font(.system(.callout, design: .monospaced))
                         .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("模型名称")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    TextField("deepseek-chat / gpt-4o-mini", text: $model)
-                        .font(.system(.callout, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -129,6 +89,7 @@ struct AISettingsScreen: View {
                         .font(.system(.callout, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .privacySensitive()
 
                         Button {
                             Haptics.selection()
@@ -137,7 +98,7 @@ struct AISettingsScreen: View {
                             Image(systemName: revealKey ? "eye.slash" : "eye")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -148,12 +109,45 @@ struct AISettingsScreen: View {
             } header: {
                 Text("连接配置")
             } footer: {
-                Text("接口必须使用 HTTPS，自动补全 /chat/completions。API 密钥仅写入本机钥匙串且不同步 iCloud。使用 AI 辅助时会将当前标题、摘要或所选正文发送至你配置的接口。")
+                Text("密钥保存在本机钥匙串。使用写作功能时，相关文字会发送到所填接口。")
+            }
+            .disabled(isFetching || isTesting)
+
+            Section("写作模型") {
+                TextField("输入模型 ID", text: $model)
+                    .font(.system(.callout, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(isTesting)
+
+                Button {
+                    guard !isFetching else { return }
+                    isFetching = true
+                    modelTask = Task { await fetchModels() }
+                } label: {
+                    if isFetching {
+                        ProgressView("正在获取模型…")
+                    } else {
+                        Label("获取模型列表", systemImage: "list.bullet")
+                    }
+                }
+                .disabled(isFetching || isTesting || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                          AISettingsStore.endpoint(for: baseURL, protocol: apiProtocol) == nil)
+
+                if !modelIDs.isEmpty {
+                    Button("选择模型（\(modelIDs.count)）") { showsModels = true }
+                        .disabled(isFetching || isTesting)
+                }
+                if let modelFeedback {
+                    Text(modelFeedback).font(.footnote).foregroundStyle(.secondary)
+                }
             }
 
             Section {
                 Button {
                     Haptics.medium()
+                    guard !isTesting else { return }
+                    isTesting = true
                     Task { await saveAndTest() }
                 } label: {
                     HStack(spacing: 8) {
@@ -164,13 +158,13 @@ struct AISettingsScreen: View {
                                 .tint(.secondary)
                             Text("正在验证模型连接…")
                         } else {
-                            Label("保存并测试连接", systemImage: "bolt.horizontal.circle.fill")
+                            Label("保存并测试连接", systemImage: "link")
                         }
                         Spacer()
                     }
                 }
                 .contentActionStyle(.prominent, size: .large)
-                .disabled(isTesting)
+                .disabled(isTesting || isFetching)
                 .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
 
                 if let feedback {
@@ -200,10 +194,25 @@ struct AISettingsScreen: View {
                         }
                         .contentShape(Rectangle())
                     }
+                    .disabled(isFetching || isTesting)
                 }
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .appPageBackground()
+        .onChange(of: baseURL) { old, new in
+            if let oldHost = URL(string: old)?.host, oldHost != URL(string: new)?.host {
+                apiKey = ""
+                revealKey = false
+            }
+            resetModelList()
+            feedback = nil
+        }
+        .onChange(of: apiKey) { _, _ in resetModelList() }
+        .onChange(of: apiProtocol) { _, _ in resetModelList() }
+        .onDisappear { modelTask?.cancel() }
+        .sheet(isPresented: $showsModels) { modelPicker }
         .appNavigationTitle("AI 写作助手")
         .toolbar {
             if isPresentedInSheet {
@@ -225,19 +234,67 @@ struct AISettingsScreen: View {
                 Haptics.medium()
                 store.clearAPIKey()
                 apiKey = ""
-                feedback = (true, "已从本机钥匙串清除 API 密钥。")
+                resetModelList()
             }
         } message: {
             Text("将从本机钥匙串移除已保存的 API 密钥，接口地址与模型名称会保留。")
         }
     }
 
+    private var modelPicker: some View {
+        NavigationStack {
+            List(modelIDs.filter { modelSearch.isEmpty || $0.localizedStandardContains(modelSearch) }, id: \.self) { id in
+                Button {
+                    model = id
+                    feedback = nil
+                    showsModels = false
+                } label: {
+                    HStack {
+                        Text(id)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if id == model {
+                            Image(systemName: "checkmark")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .accessibilityAddTraits(id == model ? [.isSelected] : [])
+            }
+            .searchable(text: $modelSearch, prompt: "搜索模型")
+            .appNavigationTitle("选择模型", onLeadingClose: { showsModels = false })
+        }
+    }
+
+    private func resetModelList() {
+        modelIDs = []
+        modelFeedback = nil
+    }
+
+    private func fetchModels() async {
+        defer { isFetching = false }
+        modelFeedback = nil
+        do {
+            let ids = try await store.listModels(baseURL: baseURL, apiKey: apiKey, protocol: apiProtocol)
+            try Task.checkCancellation()
+            modelIDs = ids
+            modelSearch = ""
+            if ids.isEmpty {
+                modelFeedback = "接口未返回模型，可手动输入模型 ID。"
+            } else {
+                showsModels = true
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            modelFeedback = error.localizedDescription
+        }
+    }
+
     private func saveAndTest() async {
-        isTesting = true
         feedback = nil
         defer { isTesting = false }
         do {
-            try store.save(baseURL: baseURL, model: model, apiKey: apiKey)
+            try store.save(baseURL: baseURL, model: model, apiKey: apiKey, protocol: apiProtocol)
             guard store.isConfigured else {
                 feedback = (false, "已保存部分内容，请填全接口地址、模型名称与 API 密钥后再测试。")
                 return

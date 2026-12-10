@@ -55,18 +55,41 @@ struct AIAPIKeychain: Sendable {
     }
 }
 
-struct AIProviderPreset: Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
-    let baseURL: String
-    let suggestedModel: String
+enum AIProtocol: String, CaseIterable, Sendable {
+    case openAI, claude
 
-    static let presets: [AIProviderPreset] = [
-        AIProviderPreset(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com/v1", suggestedModel: "deepseek-chat"),
-        AIProviderPreset(id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1", suggestedModel: "gpt-4o-mini"),
-        AIProviderPreset(id: "siliconflow", name: "硅基流动", baseURL: "https://api.siliconflow.cn/v1", suggestedModel: "Qwen/Qwen2.5-72B-Instruct"),
-        AIProviderPreset(id: "openrouter", name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", suggestedModel: "openai/gpt-4o-mini")
-    ]
+    var title: String { self == .openAI ? "OpenAI 兼容" : "Claude Messages" }
+    var defaultBase: String { self == .openAI ? "https://api.openai.com/v1" : "https://api.anthropic.com/v1" }
+    var writingPath: String { self == .openAI ? "/chat/completions" : "/messages" }
+
+    func authorize(_ request: inout URLRequest, key: String) {
+        if self == .claude {
+            request.setValue(key, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        } else {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+    }
+}
+
+private final class AIRequestRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        // Provider credentials must stay on the configured HTTPS origin.
+        guard let origin = response.url, let target = request.url,
+              target.scheme?.lowercased() == "https",
+              origin.host?.lowercased() == target.host?.lowercased(),
+              (origin.port ?? 443) == (target.port ?? 443) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
 }
 
 enum AIWritingError: LocalizedError, Sendable {
@@ -114,20 +137,23 @@ final class AISettingsStore {
 
     private static let baseURLKey = "qiye.ai.baseURL"
     private static let modelKey = "qiye.ai.model"
+    private static let protocolKey = "qiye.ai.protocol"
     private let keychain = AIAPIKeychain()
 
+    private(set) var apiProtocol: AIProtocol
     private(set) var baseURL: String
     private(set) var model: String
     private(set) var hasAPIKey: Bool
 
     var isConfigured: Bool {
         !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && Self.endpoint(for: baseURL) != nil
+            && Self.endpoint(for: baseURL, protocol: apiProtocol) != nil
             && hasAPIKey
     }
 
     init() {
         let defaults = UserDefaults.standard
+        apiProtocol = AIProtocol(rawValue: defaults.string(forKey: Self.protocolKey) ?? "") ?? .openAI
         baseURL = defaults.string(forKey: Self.baseURLKey) ?? ""
         model = defaults.string(forKey: Self.modelKey) ?? ""
         hasAPIKey = keychain.read()?.isEmpty == false
@@ -137,44 +163,93 @@ final class AISettingsStore {
         keychain.read() ?? ""
     }
 
-    /// Validates an OpenAI-compatible HTTPS base URL and appends `/chat/completions` when omitted.
-    nonisolated static func endpoint(for base: String) -> URL? {
+    nonisolated static func endpoint(for base: String, protocol apiProtocol: AIProtocol, models: Bool = false) -> URL? {
         var trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
-        guard !trimmed.isEmpty,
-              let components = URLComponents(string: trimmed),
-              components.scheme?.lowercased() == "https",
-              let host = components.host, !host.isEmpty,
-              components.user == nil, components.password == nil,
-              components.query == nil, components.fragment == nil else {
-            return nil
+        guard var parts = URLComponents(string: trimmed),
+              parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil else { return nil }
+        let suffix = apiProtocol.writingPath
+        if parts.percentEncodedPath.hasSuffix(suffix) {
+            parts.percentEncodedPath.removeLast(suffix.count)
         }
-        if !trimmed.hasSuffix("/chat/completions") {
-            trimmed += "/chat/completions"
+        if apiProtocol == .claude && parts.percentEncodedPath.isEmpty {
+            parts.percentEncodedPath = "/v1"
         }
-        return URL(string: trimmed)
+        parts.percentEncodedPath += models ? "/models" : suffix
+        return parts.url
     }
 
-    func save(baseURL rawBase: String, model rawModel: String, apiKey rawKey: String) throws {
+    func listModels(baseURL: String, apiKey: String, protocol apiProtocol: AIProtocol) async throws -> [String] {
+        guard let url = Self.endpoint(for: baseURL, protocol: apiProtocol, models: true),
+              let endpoint = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw AIWritingError.invalidEndpoint
+        }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, key.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw AIWritingError.invalidAPIKey
+        }
+
+        struct Page: Decodable {
+            struct Model: Decodable { let id: String }
+            let data: [Model]
+            let has_more: Bool?
+            let last_id: String?
+        }
+
+        let session = URLSession(configuration: .ephemeral, delegate: AIRequestRedirectDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var models = Set<String>()
+        var seenCursors = Set<String>()
+        var parts = endpoint
+        while let pageURL = parts.url {
+            var request = URLRequest(url: pageURL, timeoutInterval: 20)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            apiProtocol.authorize(&request, key: key)
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw AIWritingError.invalidResponse("无法读取模型列表。")
+            }
+            guard http.statusCode == 200 else {
+                throw AIWritingError.http(http.statusCode, http.statusCode == 404 ? "服务可能未提供模型列表，可手动输入模型 ID" : nil)
+            }
+            guard let page = try? JSONDecoder().decode(Page.self, from: data) else {
+                throw AIWritingError.invalidResponse("模型列表格式不兼容，可手动输入模型 ID。")
+            }
+            models.formUnion(page.data.map(\.id).filter { !$0.isEmpty })
+            guard apiProtocol == .claude, page.has_more == true else { break }
+            guard let cursor = page.last_id, !cursor.isEmpty, seenCursors.insert(cursor).inserted else {
+                throw AIWritingError.invalidResponse("模型列表分页异常，请重试或手动输入模型 ID。")
+            }
+            parts.queryItems = [URLQueryItem(name: "after_id", value: cursor)]
+        }
+        return models.sorted()
+    }
+
+    func save(baseURL rawBase: String, model rawModel: String, apiKey rawKey: String, protocol apiProtocol: AIProtocol) throws {
         let cleanBase = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanModel = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanKey = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if !cleanBase.isEmpty && Self.endpoint(for: cleanBase) == nil {
+        if !cleanBase.isEmpty && Self.endpoint(for: cleanBase, protocol: apiProtocol) == nil {
             throw AIWritingError.invalidEndpoint
         }
         if cleanKey.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
             throw AIWritingError.invalidAPIKey
         }
 
+        try keychain.save(cleanKey)
         let defaults = UserDefaults.standard
+        defaults.set(apiProtocol.rawValue, forKey: Self.protocolKey)
         if cleanBase.isEmpty { defaults.removeObject(forKey: Self.baseURLKey) }
         else { defaults.set(cleanBase, forKey: Self.baseURLKey) }
 
         if cleanModel.isEmpty { defaults.removeObject(forKey: Self.modelKey) }
         else { defaults.set(cleanModel, forKey: Self.modelKey) }
 
-        try keychain.save(cleanKey)
+        self.apiProtocol = apiProtocol
         baseURL = cleanBase
         model = cleanModel
         hasAPIKey = !cleanKey.isEmpty
@@ -192,6 +267,7 @@ final class AISettingsStore {
             system: "Reply with OK.",
             prompt: "ping",
             maxTokens: 1,
+            settings: (baseURL, model, readAPIKey(), apiProtocol),
             onDelta: { _ in }
         )
         return "连接成功 · 模型 \(model) 可用"
@@ -207,13 +283,19 @@ enum AIStreamingClient {
         system: String,
         prompt: String,
         maxTokens: Int? = nil,
+        settings: (String, String, String, AIProtocol)? = nil,
         onDelta: @MainActor @escaping (String) -> Void
     ) async throws -> String {
-        let (base, model, apiKey) = await MainActor.run {
-            let store = AISettingsStore.shared
-            return (store.baseURL, store.model, store.readAPIKey())
+        let (base, model, apiKey, apiProtocol): (String, String, String, AIProtocol)
+        if let settings {
+            (base, model, apiKey, apiProtocol) = settings
+        } else {
+            (base, model, apiKey, apiProtocol) = await MainActor.run {
+                let store = AISettingsStore.shared
+                return (store.baseURL, store.model, store.readAPIKey(), store.apiProtocol)
+            }
         }
-        guard let url = AISettingsStore.endpoint(for: base),
+        guard let url = AISettingsStore.endpoint(for: base, protocol: apiProtocol),
               !model.isEmpty, !apiKey.isEmpty else {
             throw AIWritingError.notConfigured
         }
@@ -226,7 +308,11 @@ enum AIStreamingClient {
                 ["role": "user", "content": prompt]
             ]
         ]
-        if let maxTokens, maxTokens > 0 {
+        if apiProtocol == .claude {
+            payload["system"] = system
+            payload["messages"] = [["role": "user", "content": prompt]]
+            payload["max_tokens"] = maxTokens ?? 4096
+        } else if let maxTokens, maxTokens > 0 {
             payload["max_tokens"] = maxTokens
         }
 
@@ -239,13 +325,13 @@ enum AIStreamingClient {
         request.timeoutInterval = 90
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        apiProtocol.authorize(&request, key: apiKey)
         request.httpBody = body
 
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 90
         config.timeoutIntervalForResource = 300
-        let session = URLSession(configuration: config)
+        let session = URLSession(configuration: config, delegate: AIRequestRedirectDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         let bytes: URLSession.AsyncBytes
@@ -279,14 +365,14 @@ enum AIStreamingClient {
             if http.statusCode != 200 {
                 throw AIWritingError.http(http.statusCode, serverErrorMessage(from: raw))
             }
-            if let message = extractFullMessage(from: raw) {
+            if let message = extractFullMessage(from: raw, protocol: apiProtocol) {
                 await onDelta(message)
                 return message
             }
             if let errMsg = serverErrorMessage(from: raw) {
                 throw AIWritingError.invalidResponse(errMsg)
             }
-            throw AIWritingError.invalidResponse("无法识别的响应格式，请确认接口兼容 OpenAI Chat Completions。")
+            throw AIWritingError.invalidResponse("无法识别的响应格式，请检查所选接口协议。")
         }
 
         var accumulated = ""
@@ -320,11 +406,17 @@ enum AIStreamingClient {
                     let message = serverErrorMessage(from: data) ?? "AI 服务返回流式错误，请稍后重试。"
                     throw AIWritingError.invalidResponse(message)
                 }
-                if let choices = json["choices"] as? [[String: Any]],
-                   let first = choices.first,
-                   let delta = first["delta"] as? [String: Any],
-                   let content = delta["content"] as? String,
-                   !content.isEmpty {
+                let content: String?
+                if apiProtocol == .claude {
+                    if json["type"] as? String == "message_stop" { break }
+                    let delta = json["delta"] as? [String: Any]
+                    content = delta?["type"] as? String == "text_delta" ? delta?["text"] as? String : nil
+                } else {
+                    let choices = json["choices"] as? [[String: Any]]
+                    let delta = choices?.first?["delta"] as? [String: Any]
+                    content = delta?["content"] as? String
+                }
+                if let content, !content.isEmpty {
                     if accumulated.count + content.count > maxOutputCharacters {
                         throw AIWritingError.invalidResponse("AI 输出过长，请缩小生成范围后重试。")
                     }
@@ -349,9 +441,13 @@ enum AIStreamingClient {
         return accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func extractFullMessage(from data: Data) -> String? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
+    private static func extractFullMessage(from data: Data, protocol apiProtocol: AIProtocol) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if apiProtocol == .claude {
+            guard let blocks = json["content"] as? [[String: Any]] else { return nil }
+            return blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+        }
+        guard let choices = json["choices"] as? [[String: Any]],
               let first = choices.first,
               let message = first["message"] as? [String: Any],
               let content = message["content"] as? String else { return nil }

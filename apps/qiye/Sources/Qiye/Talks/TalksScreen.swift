@@ -153,7 +153,7 @@ struct TalksScreen: View {
             }
         }
         .onDisappear { noticeTask?.cancel() }
-        .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索说说或 #标签")
+        .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索说说")
         .toolbar { composeToolbar }
         .sheet(isPresented: $composer) {
             TalkEditorSheet(post: nil, library: library, existingTags: allTags) {
@@ -257,7 +257,7 @@ struct TalksScreen: View {
             }
             talkMenuItems(for: post, state: state)
         }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
                 Haptics.light()
                 editing = post
@@ -282,7 +282,7 @@ struct TalksScreen: View {
                 Label("删除", systemImage: "trash")
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
             if state != .deleted {
                 Button {
                     togglePin(post.id)
@@ -714,8 +714,10 @@ private struct TalkTimelineRow: View {
                 }
 
                 if !post.images.isEmpty {
-                    Label("\(post.images.count)", systemImage: "square.on.square")
-                        .font(.caption).foregroundStyle(.tertiary)
+                    Label("\(post.images.count)", systemImage: "photo.on.rectangle")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("\(post.images.count) 张图片")
                 }
             }
         }
@@ -735,7 +737,7 @@ private struct TalkTimelineRow: View {
                 .frame(width: 5.5, height: 5.5)
 
             Text(state.title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(badgeColor(for: state))
         }
         .padding(.horizontal, 8)
@@ -757,15 +759,15 @@ private struct TalkTimelineRow: View {
         case .published:
             return colorScheme == .dark
                 ? Color(red: 0.38, green: 0.86, blue: 0.66)
-                : Color(red: 0.12, green: 0.56, blue: 0.40)
+                : Color(red: 0.06, green: 0.39, blue: 0.27)
         case .unpublished:
             return colorScheme == .dark
                 ? Color(red: 0.98, green: 0.68, blue: 0.28)
-                : Color(red: 0.90, green: 0.50, blue: 0.10)
+                : Color(red: 0.50, green: 0.29, blue: 0.06)
         case .deleted:
             return colorScheme == .dark
                 ? Color(red: 0.95, green: 0.45, blue: 0.45)
-                : Color(red: 0.82, green: 0.28, blue: 0.28)
+                : Color(red: 0.62, green: 0.15, blue: 0.18)
         }
     }
 }

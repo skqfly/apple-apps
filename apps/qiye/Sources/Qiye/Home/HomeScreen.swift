@@ -24,25 +24,20 @@ struct HomeScreen: View {
 
     var body: some View {
         Form {
-            siteOverviewSection
-                .motionSheetContent(index: 0)
-
             if let progress = pending.publishProgress, pending.isCommitting {
                 publishProgressSection(progress)
                     .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
             } else if !pending.changes.isEmpty {
                 pendingQueueSection
                     .transition(.motionToast(edge: .top, reduceMotion: reduceMotion))
+            } else {
+                Section("发布队列") {
+                    Label("没有待推送的改动", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            contributionsSection
-                .motionSheetContent(index: 1)
-
-            workflowsSection
-                .motionSheetContent(index: 2)
-
-            refreshSection
-                .motionSheetContent(index: 3)
+            siteOverviewSection
         }
         .animation(
             MotionTokens.shared.toastSpring(reduceMotion: reduceMotion),
@@ -75,19 +70,11 @@ struct HomeScreen: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 Haptics.light()
-                showsWebsiteDetails = true
+                Task { await store.refresh() }
             } label: {
-                ToolbarActionIcon("网站状态与仓库", systemImage: "globe")
+                ToolbarActionIcon("刷新站点状态", systemImage: "arrow.clockwise")
             }
-            Button {
-                Haptics.light()
-                showsPendingDetails = true
-            } label: {
-                ToolbarActionIcon(
-                    "待推送改动，\(pending.changes.count) 项",
-                    systemImage: pending.changes.isEmpty ? "arrow.up.circle" : "arrow.up.circle.fill"
-                )
-            }
+            .disabled(store.isRefreshing)
         }
     }
 
@@ -144,93 +131,8 @@ struct HomeScreen: View {
             .buttonStyle(.plain)
             .accessibilityLabel("查看栖野站点详情，mmddskq.top")
 
-            LabeledContent("响应状态") {
-                if let health = store.website.value {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(websiteStatusColor)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                        Text(health.isReachable ? "正常可访问" : "响应异常")
-                            .foregroundStyle(.primary)
-                        Text("·")
-                            .foregroundStyle(.tertiary)
-                        Text("\(Int(health.duration * 1_000)) ms")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.footnote)
-                } else {
-                    Text(store.website.isLoading ? "正在检测…" : "暂无站点状态")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if let pages = store.pages.value {
-                LabeledContent("GitHub Pages") {
-                    Text(pages.statusLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
-                            in: Capsule()
-                        )
-                }
-            }
-
-            Button {
-                Haptics.light()
-                showsPendingDetails = true
-            } label: {
-                HStack(spacing: 8) {
-                    Text("发布队列")
-                        .foregroundStyle(.primary)
-
-                    Spacer(minLength: 8)
-
-                    if pending.changes.isEmpty {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("已同步")
-                        }
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    } else {
-                        Text("待推送 \(pending.changes.count) 项")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(onAccent)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(accent, in: Capsule())
-                    }
-
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Link(destination: DashboardService.websiteURL) {
-                HStack {
-                    Label("在浏览器访问站点", systemImage: "safari")
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .accessibilityLabel("在浏览器访问 mmddskq.top")
         } header: {
-            Text("站点与同步")
+            Text("站点与部署")
         }
     }
 
@@ -269,7 +171,7 @@ struct HomeScreen: View {
                         Text("\(pending.changes.count) 项本地更改待推送")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text("轻点查看变更列表或撤销单条修改")
+                        Text("查看改动")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -288,29 +190,7 @@ struct HomeScreen: View {
             .buttonStyle(.plain)
 
             if canPush {
-                Button {
-                    Haptics.medium()
-                    Task { await push() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Spacer()
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                        Text("一键推送全部更改")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                    }
-                    .foregroundStyle(canClickPush ? onAccent : Color.secondary)
-                    .padding(.vertical, 11)
-                    .background(
-                        canClickPush ? accent : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(.borderless)
-                .disabled(!canClickPush)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-                .accessibilityLabel("一键推送全部 \(pending.changes.count) 项改动")
+                pushButton
             } else {
                 Text("在个人中心登录 GitHub 后即可一键推送。")
                     .font(.caption)
@@ -319,7 +199,7 @@ struct HomeScreen: View {
         } header: {
             Text("待推送队列")
         } footer: {
-            Text("改动暂存在本机，推送后将原子提交至 GitHub 并自动触发网站部署。")
+            Text("推送后会触发网站部署。")
         }
     }
 
@@ -428,7 +308,7 @@ struct HomeScreen: View {
 
             Link(destination: DashboardService.actionsURL) {
                 HStack {
-                    Label("查看全部 Actions 运行", systemImage: "bolt.horizontal.circle")
+                    Label("查看全部 Actions 运行", systemImage: "list.bullet.rectangle")
                         .foregroundStyle(.primary)
                     Spacer()
                     Image(systemName: "arrow.up.right")
@@ -715,6 +595,9 @@ struct HomeScreen: View {
                         Text("每次推送将在 GitHub 仓库生成一次原子提交，并由 GitHub Pages 自动构建发布。")
                     }
                 }
+                workflowsSection
+                contributionsSection
+                refreshSection
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)

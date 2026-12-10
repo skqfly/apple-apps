@@ -745,7 +745,8 @@ struct PhotosScreen: View {
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityIdentifier("photo-draft-\(draft.id.uuidString)")
-        .accessibilityLabel(draft.title.isEmpty ? "未发表照片" : draft.title)
+        .accessibilityLabel(draft.title.isEmpty ? "照片" : draft.title)
+        .accessibilityValue(ContentStatusFilter.unpublished.title)
         .accessibilityHint("在 App 内查看大图")
     }
 
@@ -948,6 +949,7 @@ struct PhotosScreen: View {
             state: photoState
         )
         .accessibilityLabel(photo.title)
+        .accessibilityValue(photoState.title)
         .accessibilityHint("在 App 内查看大图，长按后拖动可调整顺序")
         .accessibilityIdentifier("photo-tile-\(photo.id)")
         .accessibilityAction(named: "向前移动") {

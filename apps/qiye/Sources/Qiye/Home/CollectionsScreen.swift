@@ -787,7 +787,7 @@ struct CollectionsScreen: View {
                             .font(.system(size: 9.5, weight: .semibold))
                     }
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 }
 
                 HStack(spacing: 2) {

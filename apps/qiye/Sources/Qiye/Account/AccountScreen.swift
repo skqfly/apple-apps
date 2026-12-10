@@ -379,7 +379,7 @@ struct AccountScreen: View {
 
                 quickActionCard(
                     title: "部署日志",
-                    systemImage: "bolt.horizontal.circle.fill"
+                    systemImage: "list.bullet.rectangle"
                 ) {
                     Haptics.light()
                     openURL(DashboardService.actionsURL)

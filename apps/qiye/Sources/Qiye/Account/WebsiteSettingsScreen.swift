@@ -162,25 +162,48 @@ struct FormInfoRow: View {
     var isMonospaced: Bool = false
     var isMonospacedDigit: Bool = false
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        LabeledContent {
-            Text(value)
-                .font(valueFont)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        } label: {
-            HStack(spacing: 12) {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                rowLabel
+                valueText
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            LabeledContent {
+                valueText
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } label: {
+                rowLabel
+            }
+        }
+    }
+
+    private var rowLabel: some View {
+        HStack(spacing: 12) {
+            Group {
                 if let iconColor {
                     SettingsCircleIcon(systemImage: systemImage, color: iconColor)
                 } else {
                     MonochromeFormIcon(systemImage: systemImage)
                 }
-                Text(title)
-                    .foregroundStyle(.primary)
             }
+            .accessibilityHidden(true)
+
+            Text(title)
+                .foregroundStyle(.primary)
         }
+    }
+
+    private var valueText: some View {
+        Text(value)
+            .font(valueFont)
+            .foregroundStyle(.secondary)
     }
 
     private var valueFont: Font {
@@ -259,7 +282,7 @@ struct WebsiteSettingsScreen: View {
                 FormExternalLinkRow(
                     title: "查看 GitHub Pages 部署流水线",
                     subtitle: "GitHub Actions",
-                    systemImage: "bolt.horizontal.circle.fill",
+                    systemImage: "list.bullet.rectangle",
                     iconColor: .orange,
                     destination: DashboardService.actionsURL
                 )
@@ -501,36 +524,15 @@ struct AppearanceSettingsScreen: View {
 // MARK: - About Qiye
 
 struct AppInformationScreen: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        let accent = Color.adaptiveAccent(colorScheme)
-        let onAccent = Color.adaptiveOnAccent(colorScheme)
-
         Form {
             Section {
                 VStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(accent)
-                            .frame(width: 68, height: 68)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(
-                                        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.08),
-                                        lineWidth: 0.75
-                                    )
-                            }
-                            .shadow(
-                                color: colorScheme == .dark ? .clear : Color.black.opacity(0.10),
-                                radius: 12, y: 5
-                            )
-
-                        Image(systemName: "text.book.closed.fill")
-                            .font(.system(size: 28, weight: .semibold))
-                            .symbolRenderingMode(.monochrome)
-                            .foregroundStyle(onAccent)
-                    }
+                    Image("AboutAppIcon")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                     .accessibilityHidden(true)
 
                     VStack(spacing: 4) {

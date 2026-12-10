@@ -132,8 +132,8 @@ final class TimelineFlowTests: XCTestCase {
     }
 
     private func triggerRowAction(swipeTitle: String, contextTitle: String, on row: XCUIElement, fallbackAnchor: XCUIElement) {
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.08))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.08))
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.08))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.08))
         start.press(forDuration: 0.05, thenDragTo: end)
         let swipeButton = app.buttons[swipeTitle].firstMatch
         if swipeButton.waitForExistence(timeout: 3) {
@@ -257,21 +257,21 @@ final class TimelineFlowTests: XCTestCase {
         let row = app.descendants(matching: .any)["talk-row-fixture-six"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
 
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10)))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10)))
         let pin = app.buttons["置顶"].firstMatch
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["编辑"].exists)
         pin.tap()
 
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10)))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10)))
         let unpin = app.buttons["取消置顶"].firstMatch
         XCTAssertTrue(unpin.waitForExistence(timeout: 5))
         unpin.tap()
 
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10)))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.10))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.10)))
         XCTAssertTrue(app.buttons["编辑"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["置顶"].exists)
     }

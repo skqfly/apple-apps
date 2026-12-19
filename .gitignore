@@ -7,3 +7,5 @@ xcuserdata/
 
 dist/
 .clawhub/
+.agents/
+.claude/

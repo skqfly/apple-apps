@@ -26,6 +26,6 @@ extension Color {
 
 extension View {
     func appPageBackground() -> some View {
-        background(Color.appBackground.ignoresSafeArea())
+        background { AtmosphereView() }
     }
 }

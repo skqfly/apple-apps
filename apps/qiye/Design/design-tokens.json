@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "app": "Qiye",
+  "bundleId": "top.mmddskq.qiye",
+  "figma": {
+    "fileKey": "BYNYvJIfZmc3Rret0UpQNQ",
+    "fileUrl": "https://www.figma.com/design/BYNYvJIfZmc3Rret0UpQNQ",
+    "planKey": "team::1652963109343825174",
+    "planTier": "starter",
+    "multiModeSupported": false,
+    "pages": {
+      "foundations": "0:1",
+      "components": "2:2",
+      "home": "2:3"
+    },
+    "collections": {
+      "primitives": {
+        "id": "VariableCollectionId:2:4",
+        "modeId": "2:0"
+      },
+      "colorLight": {
+        "id": "VariableCollectionId:2:27",
+        "modeId": "2:1"
+      },
+      "colorDark": {
+        "id": "VariableCollectionId:2:28",
+        "modeId": "2:2"
+      },
+      "metrics": {
+        "id": "VariableCollectionId:2:53",
+        "modeId": "2:3"
+      }
+    },
+    "components": {
+      "statusCapsuleSet": {
+        "id": "2:315",
+        "syncedLight": "2:309",
+        "syncedDark": "4:117",
+        "pendingLight": "2:312",
+        "pendingDark": "4:120"
+      },
+      "sectionEyebrowSet": {
+        "id": "4:125",
+        "light": "2:316",
+        "dark": "4:123"
+      },
+      "quickCreatePillSet": {
+        "id": "4:129",
+        "light": "2:318",
+        "dark": "4:126"
+      },
+      "directoryRowSet": {
+        "id": "4:139",
+        "light": "2:321",
+        "dark": "4:130"
+      }
+    },
+    "frames": {
+      "foundations": "2:86",
+      "homeLight": "3:192",
+      "homeDark": "3:325"
+    }
+  },
+  "colors": {
+    "color/bg/page": {
+      "swift": "Color.appBackground",
+      "light": "#FCFCFD",
+      "dark": "#111218",
+      "figmaLightId": "VariableID:2:29",
+      "figmaDarkId": "VariableID:2:30"
+    },
+    "color/bg/surface": {
+      "swift": "Color.appSurface",
+      "light": "#FFFFFF",
+      "dark": "#1B1D26",
+      "figmaLightId": "VariableID:2:31",
+      "figmaDarkId": "VariableID:2:32"
+    },
+    "color/bg/subtle-fill": {
+      "swift": "Color.primary.opacity(0.055)",
+      "light": "rgba(0,0,0,0.05)",
+      "dark": "rgba(255,255,255,0.085)",
+      "figmaLightId": "VariableID:2:33",
+      "figmaDarkId": "VariableID:2:34"
+    },
+    "color/accent/primary": {
+      "swift": "Color.appAccent",
+      "light": "#141417",
+      "dark": "#F2F2F7",
+      "figmaLightId": "VariableID:2:35",
+      "figmaDarkId": "VariableID:2:36"
+    },
+    "color/accent/on-primary": {
+      "swift": "Color.appOnAccent",
+      "light": "#FFFFFF",
+      "dark": "#141417",
+      "figmaLightId": "VariableID:2:37",
+      "figmaDarkId": "VariableID:2:38"
+    },
+    "color/label/primary": {
+      "swift": "Color.primary",
+      "light": "rgba(0,0,0,1)",
+      "dark": "rgba(255,255,255,1)",
+      "figmaLightId": "VariableID:2:39",
+      "figmaDarkId": "VariableID:2:40"
+    },
+    "color/label/secondary": {
+      "swift": "Color.secondary",
+      "light": "rgba(60,60,67,0.60)",
+      "dark": "rgba(235,235,245,0.60)",
+      "figmaLightId": "VariableID:2:41",
+      "figmaDarkId": "VariableID:2:42"
+    },
+    "color/label/tertiary": {
+      "swift": "Color(.tertiaryLabel)",
+      "light": "rgba(60,60,67,0.30)",
+      "dark": "rgba(235,235,245,0.30)",
+      "figmaLightId": "VariableID:2:43",
+      "figmaDarkId": "VariableID:2:44"
+    },
+    "color/border/surface": {
+      "swift": "CollectionSurfaceModifier.stroke",
+      "light": "rgba(0,0,0,0.05)",
+      "dark": "rgba(255,255,255,0.10)",
+      "figmaLightId": "VariableID:2:45",
+      "figmaDarkId": "VariableID:2:46"
+    },
+    "color/border/outline": {
+      "swift": "DashboardStyle.outline(colorScheme)",
+      "light": "rgba(0,0,0,0.06)",
+      "dark": "rgba(255,255,255,0.08)",
+      "figmaLightId": "VariableID:2:47",
+      "figmaDarkId": "VariableID:2:48"
+    },
+    "color/status/online": {
+      "swift": "DashboardStyle.liveOnlineDot(colorScheme)",
+      "light": "#29AD70",
+      "dark": "#40CC8A",
+      "figmaLightId": "VariableID:2:49",
+      "figmaDarkId": "VariableID:2:50"
+    },
+    "color/status/destructive": {
+      "swift": "Color.actionDestructive",
+      "light": "#B01F30",
+      "dark": "#FF8A91",
+      "figmaLightId": "VariableID:2:51",
+      "figmaDarkId": "VariableID:2:52"
+    }
+  },
+  "spacing": {
+    "xxs": { "pt": 2, "swift": "QiyeSpacing.xxs", "figmaId": "VariableID:2:54" },
+    "xs": { "pt": 4, "swift": "QiyeSpacing.xs", "figmaId": "VariableID:2:55" },
+    "sm": { "pt": 8, "swift": "QiyeSpacing.sm", "figmaId": "VariableID:2:56" },
+    "compact": { "pt": 10, "swift": "QiyeSpacing.compact", "figmaId": "VariableID:2:57" },
+    "md": { "pt": 12, "swift": "QiyeSpacing.md", "figmaId": "VariableID:2:58" },
+    "cardRowV": { "pt": 13, "swift": "QiyeSpacing.cardRowV", "figmaId": "VariableID:2:59" },
+    "cardCompactV": { "pt": 14, "swift": "QiyeSpacing.cardCompactV", "figmaId": "VariableID:2:60" },
+    "lg": { "pt": 16, "swift": "QiyeSpacing.lg", "figmaId": "VariableID:2:61" },
+    "xl": { "pt": 20, "swift": "QiyeSpacing.xl", "figmaId": "VariableID:2:62" },
+    "xxl": { "pt": 32, "swift": "QiyeSpacing.xxl", "figmaId": "VariableID:2:63" }
+  },
+  "radius": {
+    "iconBadge": { "pt": 10, "swift": "QiyeRadius.iconBadge", "figmaId": "VariableID:2:64" },
+    "media": { "pt": 12, "swift": "QiyeRadius.media", "figmaId": "VariableID:2:65" },
+    "banner": { "pt": 14, "swift": "QiyeRadius.banner", "figmaId": "VariableID:2:66" },
+    "control": { "pt": 16, "swift": "QiyeRadius.control", "figmaId": "VariableID:2:67" },
+    "card": { "pt": 20, "swift": "QiyeRadius.card", "figmaId": "VariableID:2:68" },
+    "featuredCard": { "pt": 22, "swift": "QiyeRadius.featuredCard", "figmaId": "VariableID:2:69" },
+    "sheet": { "pt": 30, "swift": "QiyeRadius.sheet", "figmaId": "VariableID:2:70" }
+  },
+  "size": {
+    "minimumHitSide": { "pt": 44, "swift": "QiyeSize.minimumHitSide", "figmaId": "VariableID:2:71" },
+    "floatingControl": { "pt": 48, "swift": "QiyeSize.floatingControl" },
+    "quickCreateHeight": { "pt": 48, "swift": "QiyeSize.quickCreateHeight", "figmaId": "VariableID:2:72" },
+    "directoryRowMinHeight": { "pt": 56, "swift": "QiyeSize.directoryRowMinHeight", "figmaId": "VariableID:2:73" },
+    "directoryIconSide": { "pt": 34, "swift": "QiyeSize.directoryIconSide", "figmaId": "VariableID:2:74" },
+    "talkThumbnailSide": { "pt": 58, "swift": "QiyeSize.talkThumbnailSide", "figmaId": "VariableID:2:75" },
+    "avatarToolbarSide": { "pt": 28, "swift": "QiyeSize.avatarToolbarSide" },
+    "maxContentWidth": { "pt": 760, "swift": "QiyeSize.maxContentWidth" }
+  },
+  "stroke": {
+    "hairline": { "pt": 0.5, "swift": "QiyeStroke.hairline" },
+    "mediaBorder": { "pt": 0.6, "swift": "QiyeStroke.mediaBorder" },
+    "cardBorder": { "pt": 1.0, "swift": "QiyeStroke.cardBorder" }
+  },
+  "motion": {
+    "sourceFiles": [
+      "apps/qiye/Sources/Qiye/Design/MotionTokens.swift",
+      "apps/qiye/Sources/Qiye/Design/MotionTuningPanel.swift",
+      "apps/qiye/Sources/Qiye/Design/MotionModifiers.swift"
+    ],
+    "tuner": "MotionTuningOverlay (DEBUG 1x / 0.25x slow-motion, live curve graph)",
+    "presets": [
+      "menu",
+      "submenu",
+      "panel",
+      "preview",
+      "toolbar",
+      "tooltip",
+      "accordion",
+      "listGrid",
+      "toast",
+      "tabSheet"
+    ]
+  }
+}

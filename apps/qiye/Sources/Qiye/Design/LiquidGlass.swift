@@ -129,8 +129,8 @@ extension View {
 }
 
 enum ButtonMetrics {
-    static let minimumHitSide: CGFloat = 44
-    static let floatingSide: CGFloat = 48
+    static let minimumHitSide: CGFloat = QiyeSize.minimumHitSide
+    static let floatingSide: CGFloat = QiyeSize.floatingControl
     static let floatingSpacing: CGFloat = 6
     static let floatingInset: CGFloat = 4
 }

@@ -43,7 +43,7 @@ struct CollectionsScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: QiyeSpacing.sectionGap) {
                 headerPulseSection
                     .motionStaggeredEntrance(index: 0)
 
@@ -58,9 +58,9 @@ struct CollectionsScreen: View {
                     .motionStaggeredEntrance(index: 5)
             }
             .padding(.horizontal, AppPageLayout.horizontalInset)
-            .padding(.top, 4)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 760)
+            .padding(.top, QiyeSpacing.pageTop)
+            .padding(.bottom, QiyeSpacing.pageBottom)
+            .frame(maxWidth: QiyeSize.maxContentWidth)
             .frame(maxWidth: .infinity)
         }
         .appPageBackground()
@@ -240,7 +240,7 @@ struct CollectionsScreen: View {
 
     private var headerPulseSection: some View {
         let bannerKey = pending.isCommitting ? "committing" : (pending.changes.isEmpty ? "idle" : "pending-\(pending.changes.count)")
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: QiyeSpacing.sectionInnerGap) {
             editorialPulseHeader
 
             if !pending.isCommitting && !pending.changes.isEmpty {
@@ -415,7 +415,7 @@ struct CollectionsScreen: View {
     }
 
     private var oneTapPublishHero: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: QiyeSpacing.md) {
             Button(action: showStudio) {
                 HStack(spacing: 11) {
                     Text("\(pending.changes.count)")
@@ -477,7 +477,7 @@ struct CollectionsScreen: View {
         .padding(.horizontal, 15)
         .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .collectionSurface(radius: 20)
+        .collectionSurface(radius: QiyeRadius.card)
     }
 
     private var pendingPreviewSummary: String {
@@ -526,7 +526,7 @@ struct CollectionsScreen: View {
     }
 
     private var editorialSpotlightSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: QiyeSpacing.sectionInnerGap) {
             sectionEyebrow("最近创作")
 
             if let latest = latestBlog {
@@ -584,28 +584,28 @@ struct CollectionsScreen: View {
                     essayCoverBanner(url: coverURL)
                 }
 
-                VStack(spacing: 10) {
+                VStack(spacing: QiyeSpacing.compact) {
                     Rectangle()
                         .fill(DashboardStyle.outline(colorScheme))
-                        .frame(height: 0.5)
+                        .frame(height: QiyeStroke.hairline)
 
                     HStack(spacing: 6) {
                         Text("阅读文章")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.primary.opacity(0.76))
-                        Spacer(minLength: 8)
+                        Spacer(minLength: QiyeSpacing.sm)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, QiyeSpacing.xxs)
             }
-            .padding(20)
+            .padding(QiyeSpacing.featuredCardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .collectionSurface(radius: 22)
-            .contentShape(.rect(cornerRadius: 22))
+            .collectionSurface(radius: QiyeRadius.featuredCard)
+            .contentShape(.rect(cornerRadius: QiyeRadius.featuredCard))
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityIdentifier("home-latest-blog")
@@ -659,10 +659,10 @@ struct CollectionsScreen: View {
                 }
                 .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: QiyeRadius.banner, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(DashboardStyle.outline(colorScheme), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: QiyeRadius.banner, style: .continuous)
+                    .strokeBorder(DashboardStyle.outline(colorScheme), lineWidth: QiyeStroke.mediaBorder)
                     .allowsHitTesting(false)
             }
             .accessibilityHidden(true)
@@ -725,11 +725,11 @@ struct CollectionsScreen: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, QiyeSpacing.cardHorizontalPadding)
+            .padding(.vertical, QiyeSpacing.cardCompactV)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .collectionSurface(radius: 20)
-            .contentShape(.rect(cornerRadius: 20))
+            .collectionSurface(radius: QiyeRadius.card)
+            .contentShape(.rect(cornerRadius: QiyeRadius.card))
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityLabel("最近说说：\(displayQuote)")
@@ -737,7 +737,7 @@ struct CollectionsScreen: View {
     }
 
     private func talkMomentThumbnail(url: URL, totalCount: Int) -> some View {
-        let side: CGFloat = 58
+        let side: CGFloat = QiyeSize.talkThumbnailSide
         return Group {
             if url.isFileURL {
                 LocalPhotoImage(url: url, maximumPixelSize: 300)
@@ -749,21 +749,21 @@ struct CollectionsScreen: View {
         }
         .frame(width: side, height: side)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: QiyeRadius.media, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             if totalCount > 1 {
                 Text("+\(totalCount - 1)")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, QiyeSpacing.xxs)
                     .background(Color.black.opacity(0.62), in: Capsule())
-                    .padding(4)
+                    .padding(QiyeSpacing.xs)
             }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DashboardStyle.outline(colorScheme), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: QiyeRadius.media, style: .continuous)
+                .strokeBorder(DashboardStyle.outline(colorScheme), lineWidth: QiyeStroke.mediaBorder)
                 .allowsHitTesting(false)
         }
         .accessibilityHidden(true)
@@ -790,24 +790,24 @@ struct CollectionsScreen: View {
                     .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: 2) {
+                HStack(spacing: QiyeSpacing.xxs) {
                     ForEach(recentPhotos) { photo in
                         homePhotoTile(photo)
                     }
                 }
                 .frame(height: recentPhotos.count >= 4 ? nil : 86)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: QiyeRadius.media, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(DashboardStyle.outline(colorScheme), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: QiyeRadius.media, style: .continuous)
+                        .strokeBorder(DashboardStyle.outline(colorScheme), lineWidth: QiyeStroke.hairline)
                         .allowsHitTesting(false)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
+            .padding(.horizontal, QiyeSpacing.photoCardHorizontalPadding)
+            .padding(.vertical, QiyeSpacing.cardRowV)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .collectionSurface(radius: 20)
-            .contentShape(.rect(cornerRadius: 20))
+            .collectionSurface(radius: QiyeRadius.card)
+            .contentShape(.rect(cornerRadius: QiyeRadius.card))
         }
         .buttonStyle(CollectionPressStyle())
         .accessibilityLabel("相册近影，共 \(allVisiblePhotos.count) 张照片，轻点打开图片墙")
@@ -850,8 +850,8 @@ struct CollectionsScreen: View {
 
     private var quickCreateBar: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 10))
+            ? AnyLayout(VStackLayout(spacing: QiyeSpacing.sm))
+            : AnyLayout(HStackLayout(spacing: QiyeSpacing.quickActionGap))
 
         return layout {
             Button {
@@ -893,16 +893,16 @@ struct CollectionsScreen: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.88)
         }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .collectionSurface(radius: 16)
-        .contentShape(.rect(cornerRadius: 16))
+        .padding(.horizontal, QiyeSpacing.compact)
+        .frame(maxWidth: .infinity, minHeight: QiyeSize.quickCreateHeight)
+        .collectionSurface(radius: QiyeRadius.control)
+        .contentShape(.rect(cornerRadius: QiyeRadius.control))
     }
 
     // MARK: - 4. Calm Native Inset-Grouped "站点目录" Section
 
     private var siteDirectorySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: QiyeSpacing.sectionHeaderGap) {
             sectionEyebrow("站点目录")
 
             VStack(alignment: .leading, spacing: 0) {
@@ -935,23 +935,23 @@ struct CollectionsScreen: View {
                 .buttonStyle(CollectionPressStyle())
                 .accessibilityIdentifier("collection-friends")
             }
-            .collectionSurface(radius: 20)
+            .collectionSurface(radius: QiyeRadius.card)
         }
     }
 
     private func directoryRow(title: String, subtitle: String, symbol: String, count: Int) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: QiyeSpacing.md) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(accent)
-                .frame(width: 34, height: 34)
+                .frame(width: QiyeSize.directoryIconSide, height: QiyeSize.directoryIconSide)
                 .background(
                     Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.048),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: QiyeRadius.iconBadge, style: .continuous)
                 )
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: QiyeSpacing.xxs) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -972,9 +972,9 @@ struct CollectionsScreen: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(minHeight: 56)
+        .padding(.horizontal, QiyeSpacing.cardHorizontalPadding)
+        .padding(.vertical, QiyeSpacing.cardRowV)
+        .frame(minHeight: QiyeSize.directoryRowMinHeight)
         .contentShape(Rectangle())
     }
 
@@ -989,7 +989,7 @@ struct CollectionsScreen: View {
         Text(title)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, QiyeSpacing.xs)
             .accessibilityAddTraits(.isHeader)
     }
 

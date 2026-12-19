@@ -116,19 +116,34 @@ private struct CollectionSurfaceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let sheen = LinearGradient(
+            colors: [
+                colorScheme == .dark
+                    ? Color.white.opacity(0.05)
+                    : Color(red: 0.88, green: 0.93, blue: 1.0).opacity(0.55),
+                .clear
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
         content
-            .background(Color.appSurface, in: shape)
+            .background {
+                shape.fill(Color.appSurface)
+                    .overlay {
+                        shape.fill(sheen).allowsHitTesting(false)
+                    }
+            }
             .overlay {
                 shape
                     .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.065) : Color.black.opacity(0.055),
-                        lineWidth: 1
+                        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+                        lineWidth: QiyeStroke.cardBorder
                     )
                     .allowsHitTesting(false)
             }
             .shadow(
-                color: colorScheme == .dark ? .clear : Color.black.opacity(0.028),
-                radius: 8, y: 2
+                color: colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.045),
+                radius: 12, y: 4
             )
     }
 }
@@ -149,7 +164,7 @@ extension View {
         } else { self }
     }
 
-    func collectionSurface(radius: CGFloat = 20) -> some View {
+    func collectionSurface(radius: CGFloat = QiyeRadius.card) -> some View {
         modifier(CollectionSurfaceModifier(radius: radius))
     }
 }
@@ -159,8 +174,8 @@ extension EnvironmentValues {
 }
 
 enum AppPageLayout {
-    static let horizontalInset: CGFloat = 16
-    static let topInset: CGFloat = 4
+    static let horizontalInset: CGFloat = QiyeSpacing.pageHorizontal
+    static let topInset: CGFloat = QiyeSpacing.pageTop
 }
 
 extension View {

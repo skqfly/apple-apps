@@ -16,32 +16,41 @@ enum Haptics {
     private static let notificationGenerator = UINotificationFeedbackGenerator()
     #endif
 
+    private static var isAllowed: Bool {
+        DesignPreferences.shared.hapticsEnabled
+    }
+
     static func light() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         lightGenerator.impactOccurred()
         #endif
     }
 
     static func medium() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         mediumGenerator.impactOccurred()
         #endif
     }
 
     static func selection() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         selectionGenerator.selectionChanged()
         #endif
     }
 
     static func success() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         notificationGenerator.notificationOccurred(.success)
         #endif
     }
 
     static func error() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         notificationGenerator.notificationOccurred(.error)
         #endif
     }
@@ -50,6 +59,7 @@ enum Haptics {
     /// slot-crossing haptics fire with zero wake-up latency.
     static func prepareDrag() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         mediumGenerator.prepare()
         selectionGenerator.prepare()
         softGenerator.prepare()
@@ -59,6 +69,7 @@ enum Haptics {
     /// Solid tactile pickup when a tile lifts off the grid into floating reorder mode.
     static func dragLift() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         mediumGenerator.impactOccurred(intensity: 0.85)
         selectionGenerator.prepare()
         #endif
@@ -67,6 +78,7 @@ enum Haptics {
     /// Crisp mechanical tick each time a dragged tile swaps into a sibling slot.
     static func dragStep() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         selectionGenerator.selectionChanged()
         selectionGenerator.prepare()
         #endif
@@ -75,6 +87,7 @@ enum Haptics {
     /// Soft cushioned landing when the lifted tile settles back into its destination slot.
     static func dragDrop() {
         #if canImport(UIKit)
+        guard isAllowed else { return }
         softGenerator.impactOccurred(intensity: 0.72)
         #endif
     }
@@ -314,12 +327,29 @@ struct LiquidGlassCard: ViewModifier {
 }
 
 /// Floating Liquid Glass capsule (for media viewer docks, batch bars, notices).
+@MainActor
 struct LiquidGlassCapsule: ViewModifier {
     var interactive: Bool = true
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var preferences: DesignPreferences { .shared }
 
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        let reduced = preferences.isReducedVisualEffects(systemReduceTransparency: reduceTransparency)
+        if reduced {
+            content
+                .background(Capsule().fill(Color.appSurface))
+                .overlay {
+                    Capsule().strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                        lineWidth: 0.75
+                    )
+                }
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05),
+                    radius: 10, y: 3
+                )
+        } else if #available(iOS 26, *) {
             content
                 .glassEffect(.regular.interactive(interactive), in: .capsule)
         } else {

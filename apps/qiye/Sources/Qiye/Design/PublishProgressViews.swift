@@ -780,7 +780,7 @@ extension View {
     }
 }
 
-/// Minimal empty state shown on every root tab when the user has not signed in to GitHub.
+/// Editorial empty-state plate shown on every root tab when the user has not signed in to GitHub.
 struct SignedOutGateView: View {
     let title: String
     let symbol: String
@@ -790,49 +790,99 @@ struct SignedOutGateView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer(minLength: 0)
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
 
-            ZStack {
-                Circle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
-                    .frame(width: 64, height: 64)
-                Image(systemName: symbol)
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityHidden(true)
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035))
+                        .frame(width: 82, height: 82)
+                    Circle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055))
+                        .frame(width: 60, height: 60)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(
+                                    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06),
+                                    lineWidth: QiyeStroke.hairline
+                                )
+                        }
+                    Image(systemName: symbol)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(Color.adaptiveAccent(colorScheme))
+                }
+                .accessibilityHidden(true)
 
-            VStack(spacing: 6) {
-                Text(title)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 280)
-            }
+                VStack(spacing: 7) {
+                    Text(title)
+                        .font(.title3.weight(.bold))
+                        .tracking(-0.25)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
 
-            Button {
-                Haptics.medium()
-                onSignIn()
-            } label: {
-                Label("登录 GitHub", systemImage: "person.crop.circle.badge.checkmark")
-                    .font(.subheadline.weight(.semibold))
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(3.5)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+                }
+
+                HStack(spacing: 6) {
+                    capabilityTag("离线缓存")
+                    capabilityTag("本地草稿")
+                    capabilityTag("原子推送")
+                }
+                .accessibilityHidden(true)
+
+                Button {
+                    Haptics.medium()
+                    onSignIn()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                            .font(.subheadline.weight(.semibold))
+                        Text("登录 GitHub")
+                            .font(.subheadline.weight(.semibold))
+                    }
                     .foregroundStyle(Color.adaptiveOnAccent(colorScheme))
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
                     .background(Color.adaptiveAccent(colorScheme), in: Capsule())
+                }
+                .buttonStyle(PressPlateStyle(pressedScale: 0.975, compressesShadow: false))
+                .padding(.top, 4)
+                .accessibilityIdentifier("signed-out-login-button")
             }
-            .buttonStyle(CollectionPressStyle())
-            .padding(.top, 4)
-            .accessibilityIdentifier("signed-out-login-button")
+            .padding(.horizontal, 24)
+            .padding(.vertical, 28)
+            .frame(maxWidth: 360)
+            .materialBackdrop(level: .elevated, radius: QiyeRadius.hero)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 24)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .appPageBackground()
+    }
+
+    private func capabilityTag(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045),
+                        lineWidth: QiyeStroke.hairline
+                    )
+            }
     }
 }

@@ -8,12 +8,15 @@ enum CollectionStyle {
 struct CollectionPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && isEnabled
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35)
-            .animation(reduceMotion ? nil : CollectionStyle.press, value: configuration.isPressed)
+            .scaleEffect(pressed && !reduceMotion ? 0.982 : 1)
+            .brightness(pressed ? (colorScheme == .dark ? 0.018 : -0.012) : 0)
+            .opacity(isEnabled ? (pressed ? 0.90 : 1) : 0.35)
+            .animation(reduceMotion ? nil : CollectionStyle.press, value: pressed)
     }
 }
 
@@ -110,40 +113,17 @@ struct CollectionSearchField: View {
     }
 }
 
+@MainActor
 private struct CollectionSurfaceModifier: ViewModifier {
     let radius: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let sheen = LinearGradient(
-            colors: [
-                colorScheme == .dark
-                    ? Color.white.opacity(0.05)
-                    : Color(red: 0.88, green: 0.93, blue: 1.0).opacity(0.55),
-                .clear
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
         content
-            .background {
-                shape.fill(Color.appSurface)
-                    .overlay {
-                        shape.fill(sheen).allowsHitTesting(false)
-                    }
-            }
-            .overlay {
-                shape
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
-                        lineWidth: QiyeStroke.cardBorder
-                    )
-                    .allowsHitTesting(false)
-            }
-            .shadow(
-                color: colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.045),
-                radius: 12, y: 4
+            .materialBackdrop(
+                level: .surface,
+                radius: radius,
+                showsBorder: true,
+                showsSpecularRim: true
             )
     }
 }

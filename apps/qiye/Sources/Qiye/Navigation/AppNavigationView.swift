@@ -28,6 +28,7 @@ struct AppNavigationView: View {
     @State private var account: AccountStore
     @State private var showingAccount = ProcessInfo.processInfo.arguments.contains("--account")
     @State private var photoLightbox = PhotoLightboxCoordinator()
+    @State private var toastStore = ToastStore()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -73,6 +74,9 @@ struct AppNavigationView: View {
         }
         .appPageBackground()
         .tint(.primary)
+        .overlay(alignment: .top) {
+            OverlayHostView(store: toastStore)
+        }
         .overlay {
             PhotoLightboxOverlay(coordinator: photoLightbox)
         }
@@ -162,6 +166,7 @@ struct AppNavigationView: View {
             }
         }
         .environment(\.photoLightbox, photoLightbox)
+        .environment(\.toastStore, toastStore)
         .environment(\.offlineWebsite, offlineWebsite)
         .environment(\.localMediaResolver, resolveLocalMediaURL)
     }

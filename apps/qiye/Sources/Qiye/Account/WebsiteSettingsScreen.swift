@@ -337,16 +337,58 @@ struct WebsiteSettingsScreen: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .appPageBackground()
         .appNavigationTitle("网站与部署信息")
     }
 }
 
 // MARK: - Appearance Settings
 
+@MainActor
 struct AppearanceSettingsScreen: View {
     @AppStorage("appearance") private var appearance = "dark"
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var preferences: DesignPreferences { .shared }
+
+    private var atmosphereBinding: Binding<Bool> {
+        Binding(
+            get: { preferences.atmosphereEnabled },
+            set: { next in
+                Haptics.selection()
+                withAnimation(MotionTokens.shared.tabAnimation(reduceMotion: reduceMotion)) {
+                    preferences.atmosphereEnabled = next
+                }
+            }
+        )
+    }
+
+    private var reducedEffectsBinding: Binding<Bool> {
+        Binding(
+            get: { preferences.reduceVisualEffects },
+            set: { next in
+                Haptics.selection()
+                withAnimation(MotionTokens.shared.tabAnimation(reduceMotion: reduceMotion)) {
+                    preferences.reduceVisualEffects = next
+                }
+            }
+        )
+    }
+
+    private var hapticsBinding: Binding<Bool> {
+        Binding(
+            get: { preferences.hapticsEnabled },
+            set: { next in
+                preferences.hapticsEnabled = next
+                if next {
+                    Haptics.selection()
+                }
+            }
+        )
+    }
 
     var body: some View {
         Form {
@@ -398,9 +440,64 @@ struct AppearanceSettingsScreen: View {
             } footer: {
                 Text("栖页采用极简黑白灰单色设计：浅色模式以墨黑为主强调色，深色模式自动切换为冷白，保持纯净克制的阅读与创作体验。")
             }
+
+            Section {
+                Toggle(isOn: atmosphereBinding) {
+                    HStack(spacing: 12) {
+                        SettingsCircleIcon(systemImage: "sparkles", color: .cyan)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("氛围背景")
+                                .foregroundStyle(.primary)
+                            Text(
+                                preferences.isReducedVisualEffects(systemReduceTransparency: reduceTransparency)
+                                    ? "减弱视觉效果已开启，当前使用纯色背景"
+                                    : "在页面底层铺设冷暖光晕，增强层次感"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(preferences.isReducedVisualEffects(systemReduceTransparency: reduceTransparency))
+                .accessibilityIdentifier("appearance-atmosphere-toggle")
+
+                Toggle(isOn: reducedEffectsBinding) {
+                    HStack(spacing: 12) {
+                        SettingsCircleIcon(systemImage: "square.on.square.dashed", color: .gray)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("减弱视觉效果")
+                                .foregroundStyle(.primary)
+                            Text("关闭玻璃透视与表面高光，使用高对比纯色表面")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("appearance-reduce-effects-toggle")
+
+                Toggle(isOn: hapticsBinding) {
+                    HStack(spacing: 12) {
+                        SettingsCircleIcon(systemImage: "waveform.path", color: .teal)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("触感反馈")
+                                .foregroundStyle(.primary)
+                            Text("轻触按钮、切换筛选与发布完成时提供细腻震动")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("appearance-haptics-toggle")
+            } header: {
+                Text("视觉与交互")
+            } footer: {
+                Text("同时遵循系统「辅助功能 → 降低透明度」与「减弱动态效果」设置。")
+            }
         }
         .formStyle(.grouped)
-        .appNavigationTitle("外观")
+        .scrollContentBackground(.hidden)
+        .appPageBackground()
+        .appNavigationTitle("外观与交互")
     }
 
     @MainActor
@@ -482,7 +579,26 @@ struct AppearanceSettingsScreen: View {
                 }
                 .padding(11)
                 .frame(maxWidth: .infinity)
-                .background(canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background {
+                    let previewShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    ZStack {
+                        previewShape.fill(canvas)
+                        if preferences.showsAtmosphere(systemReduceTransparency: reduceTransparency) {
+                            previewShape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        (isDarkPreview
+                                            ? Color(red: 0.34, green: 0.44, blue: 0.74).opacity(0.32)
+                                            : Color(red: 0.78, green: 0.86, blue: 1.00).opacity(0.45)),
+                                        .clear
+                                    ],
+                                    startPoint: .topTrailing,
+                                    endPoint: .bottomLeading
+                                )
+                            )
+                        }
+                    }
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(
@@ -582,6 +698,8 @@ struct AppInformationScreen: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .appPageBackground()
         .appNavigationTitle("关于栖页")
     }
 }

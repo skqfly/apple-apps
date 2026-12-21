@@ -98,14 +98,6 @@ struct AccountScreen: View {
             : AnyLayout(HStackLayout(spacing: 10))
     }
 
-    private var quickCardFill: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .secondarySystemGroupedBackground)
-        #else
-        Color.appSurface
-        #endif
-    }
-
     private var neutralIconColor: Color {
         #if canImport(UIKit)
         Color(uiColor: .systemGray)
@@ -127,6 +119,8 @@ struct AccountScreen: View {
                     .motionSheetContent(index: 3)
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .appPageBackground()
             .appNavigationTitle("个人中心")
             #if DEBUG
             .navigationDestination(isPresented: $showsLogin) {
@@ -325,7 +319,7 @@ struct AccountScreen: View {
             } label: {
                 HStack(spacing: 12) {
                     SettingsCircleIcon(systemImage: "paintbrush.fill", color: .indigo)
-                    Text("外观")
+                    Text("外观与交互")
                         .foregroundStyle(.primary)
                     Spacer(minLength: 8)
                     Text(appearanceLabel)
@@ -420,7 +414,7 @@ struct AccountScreen: View {
             .foregroundStyle(isDisabled ? Color.secondary : Color.blue)
             .frame(maxWidth: .infinity, minHeight: 68)
             .padding(.horizontal, 8)
-            .background(quickCardFill, in: shape)
+            .collectionSurface(radius: 22)
             .contentShape(shape)
         }
         .buttonStyle(CollectionPressStyle())

@@ -160,12 +160,15 @@
     "xxl": { "pt": 32, "swift": "QiyeSpacing.xxl", "figmaId": "VariableID:2:63" }
   },
   "radius": {
+    "miniTile": { "pt": 7, "swift": "QiyeRadius.miniTile" },
     "iconBadge": { "pt": 10, "swift": "QiyeRadius.iconBadge", "figmaId": "VariableID:2:64" },
     "media": { "pt": 12, "swift": "QiyeRadius.media", "figmaId": "VariableID:2:65" },
+    "railArt": { "pt": 12, "swift": "QiyeRadius.railArt" },
     "banner": { "pt": 14, "swift": "QiyeRadius.banner", "figmaId": "VariableID:2:66" },
     "control": { "pt": 16, "swift": "QiyeRadius.control", "figmaId": "VariableID:2:67" },
     "card": { "pt": 20, "swift": "QiyeRadius.card", "figmaId": "VariableID:2:68" },
     "featuredCard": { "pt": 22, "swift": "QiyeRadius.featuredCard", "figmaId": "VariableID:2:69" },
+    "hero": { "pt": 24, "swift": "QiyeRadius.hero" },
     "sheet": { "pt": 30, "swift": "QiyeRadius.sheet", "figmaId": "VariableID:2:70" }
   },
   "size": {
@@ -174,6 +177,10 @@
     "quickCreateHeight": { "pt": 48, "swift": "QiyeSize.quickCreateHeight", "figmaId": "VariableID:2:72" },
     "directoryRowMinHeight": { "pt": 56, "swift": "QiyeSize.directoryRowMinHeight", "figmaId": "VariableID:2:73" },
     "directoryIconSide": { "pt": 34, "swift": "QiyeSize.directoryIconSide", "figmaId": "VariableID:2:74" },
+    "directoryStackCardHeight": { "pt": 136, "swift": "QiyeSize.directoryStackCardHeight" },
+    "heroCardHeight": { "pt": 236, "swift": "QiyeSize.heroCardHeight" },
+    "photoRailTileWidth": { "pt": 132, "swift": "QiyeSize.photoRailTileWidth" },
+    "photoRailTileHeight": { "pt": 166, "swift": "QiyeSize.photoRailTileHeight" },
     "talkThumbnailSide": { "pt": 58, "swift": "QiyeSize.talkThumbnailSide", "figmaId": "VariableID:2:75" },
     "avatarToolbarSide": { "pt": 28, "swift": "QiyeSize.avatarToolbarSide" },
     "maxContentWidth": { "pt": 760, "swift": "QiyeSize.maxContentWidth" }
@@ -181,7 +188,38 @@
   "stroke": {
     "hairline": { "pt": 0.5, "swift": "QiyeStroke.hairline" },
     "mediaBorder": { "pt": 0.6, "swift": "QiyeStroke.mediaBorder" },
-    "cardBorder": { "pt": 1.0, "swift": "QiyeStroke.cardBorder" }
+    "cardBorder": { "pt": 1.0, "swift": "QiyeStroke.cardBorder" },
+    "rexLightBorderAlpha": { "value": 0.05, "swift": "QiyeStroke.rexLightBorderAlpha" },
+    "rexDarkBorderAlpha": { "value": 0.10, "swift": "QiyeStroke.rexDarkBorderAlpha" }
+  },
+  "rexSystem": {
+    "atmosphere": {
+      "file": "apps/qiye/Sources/Qiye/Design/AtmosphereView.swift",
+      "lightBaseAlpha": 0.46,
+      "darkBaseAlpha": 0.34,
+      "lightSecondaryAlpha": 0.24,
+      "darkSecondaryAlpha": 0.22
+    },
+    "materialBackdrop": {
+      "file": "apps/qiye/Sources/Qiye/Design/MaterialBackdrop.swift",
+      "levels": ["subtle", "surface", "elevated", "glass"],
+      "respectsReducedVisualEffects": true,
+      "topSpecularRimPt": 0.5
+    },
+    "overlayToast": {
+      "file": "apps/qiye/Sources/Qiye/Design/OverlayToast.swift",
+      "kinds": ["neutral", "success", "information", "warning", "failure"],
+      "layouts": ["compact", "detailed", "contentSized"],
+      "maximumVisibleCount": 2
+    },
+    "preferences": {
+      "file": "apps/qiye/Sources/Qiye/Design/DesignPreferences.swift",
+      "keys": ["design.atmosphereEnabled", "design.reduceVisualEffects", "design.hapticsEnabled"]
+    },
+    "homeWidgets": {
+      "file": "apps/qiye/Sources/Qiye/Home/RexHomeWidgets.swift",
+      "templates": ["backdrop-feature", "glass-quick-dock", "editorial-quote-talk", "poster-full", "stack-wide"]
+    }
   },
   "motion": {
     "sourceFiles": [
